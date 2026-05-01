@@ -15,6 +15,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { Swipeable } from 'react-native-gesture-handler';
 import { FlashList } from '@shopify/flash-list';
 import { useNetInfo } from '@react-native-community/netinfo';
 import { useRouter } from 'expo-router';
@@ -60,39 +61,66 @@ const channelIcons: Record<string, string> = {
 function MeetingCard({ meeting, index }: { meeting: any; index: number }) {
   const router = useRouter();
   const status = getStatusType(meeting);
+  const deleteMeeting = useMeetingsStore(s => s.deleteMeeting);
+
+  const renderRightActions = () => {
+    return (
+      <Pressable
+        style={{
+          backgroundColor: colors.error,
+          justifyContent: 'center',
+          alignItems: 'center',
+          width: 80,
+          borderRadius: 16,
+          marginBottom: spacing.md,
+          marginLeft: spacing.sm,
+        }}
+        onPress={() => {
+          Alert.alert('Delete Meeting', 'Are you sure you want to delete this meeting? This cannot be undone.', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Delete', style: 'destructive', onPress: () => deleteMeeting(meeting.id) },
+          ]);
+        }}
+      >
+        <Ionicons name="trash-outline" size={24} color={colors.textOnPrimary} />
+      </Pressable>
+    );
+  };
 
   return (
     <Animated.View entering={FadeInDown.delay(index * 60).duration(400)}>
-      <Card
-        onPress={() => router.push(`/meeting/${meeting.id}`)}
-        variant="elevated"
-        style={styles.meetingCard}
-      >
-        <View style={styles.cardHeader}>
-          <View style={{ flex: 1 }}>
-            <Text style={[typography.bodyMedium, { color: colors.textPrimary }]} numberOfLines={2}>
-              {meeting.title}
-            </Text>
-            <View style={styles.cardMeta}>
-              <Ionicons
-                name={channelIcons[meeting.channel] as any || 'mic-outline'}
-                size={14}
-                color={colors.textTertiary}
-              />
-              <Text style={[typography.small, { color: colors.textTertiary, marginLeft: 4 }]}>
-                {formatDate(meeting.startedAt || meeting.createdAt)}
+      <Swipeable renderRightActions={renderRightActions} overshootRight={false}>
+        <Card
+          onPress={() => router.push(`/meeting/${meeting.id}`)}
+          variant="elevated"
+          style={styles.meetingCard}
+        >
+          <View style={styles.cardHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={[typography.bodyMedium, { color: colors.textPrimary }]} numberOfLines={2}>
+                {meeting.title}
               </Text>
+              <View style={styles.cardMeta}>
+                <Ionicons
+                  name={channelIcons[meeting.channel] as any || 'mic-outline'}
+                  size={14}
+                  color={colors.textTertiary}
+                />
+                <Text style={[typography.small, { color: colors.textTertiary, marginLeft: 4 }]}>
+                  {formatDate(meeting.startedAt || meeting.createdAt)}
+                </Text>
+              </View>
             </View>
+            <StatusIndicator status={status} />
           </View>
-          <StatusIndicator status={status} />
-        </View>
 
-        {meeting.notesStatus === 'completed' && (
-          <View style={styles.cardChips}>
-            <Chip label="Notes ready" variant="success" />
-          </View>
-        )}
-      </Card>
+          {meeting.notesStatus === 'completed' && (
+            <View style={styles.cardChips}>
+              <Chip label="Notes ready" variant="success" />
+            </View>
+          )}
+        </Card>
+      </Swipeable>
     </Animated.View>
   );
 }
@@ -246,11 +274,23 @@ export default function HomeScreen() {
           ListEmptyComponent={!isLoading ? <EmptyState /> : null}
           refreshControl={
             <RefreshControl
-              refreshing={isLoading}
+              refreshing={isLoading && meetings.length === 0} // Only show top spinner if fully empty
               onRefresh={onRefresh}
               tintColor={colors.primary}
               colors={[colors.primary]}
             />
+          }
+          onEndReached={() => {
+            const { total, page, isLoading } = useMeetingsStore.getState();
+            if (!isLoading && meetings.length < total) {
+              fetchMeetings(search || undefined, activeFolderId, page + 1);
+            }
+          }}
+          onEndReachedThreshold={0.5}
+          ListFooterComponent={
+            isLoading && meetings.length > 0 ? (
+              <ActivityIndicator size="small" color={colors.primary} style={{ padding: spacing.lg }} />
+            ) : null
           }
         />
       </View>

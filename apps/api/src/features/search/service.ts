@@ -36,34 +36,47 @@ export async function searchMeetings(data: {
     conditions.push(eq(meetings.channel, data.channel as any));
   }
 
-  // Title search
+  // Title search (ILIKE is fine for short titles)
   const titleResults = await db
-    .select()
+    .select({ meetingId: meetings.id })
     .from(meetings)
     .where(and(...conditions, ilike(meetings.title, searchTerm)))
-    .orderBy(desc(meetings.createdAt))
-    .limit(limit)
-    .offset(offset);
-
-  // Transcript content search
-  const transcriptResults = await db
-    .select({ meetingId: transcripts.meetingId })
-    .from(transcripts)
-    .innerJoin(meetings, eq(meetings.id, transcripts.meetingId))
-    .where(and(eq(meetings.orgId, data.orgId), ilike(transcripts.rawText, searchTerm)))
     .limit(limit);
 
-  // Notes search
-  const notesResults = await db
-    .select({ meetingId: meetingNotes.meetingId })
-    .from(meetingNotes)
-    .innerJoin(meetings, eq(meetings.id, meetingNotes.meetingId))
-    .where(and(eq(meetings.orgId, data.orgId), ilike(meetingNotes.summary, searchTerm)))
-    .limit(limit);
+  // Parse search query for tsquery
+  // Convert "action items" to "action | items" for loose matching, or keep simple
+  const tsQueryTerm = data.query.trim().split(/\s+/).join(' & ');
+
+  let transcriptResults: { meetingId: string }[] = [];
+  let notesResults: { meetingId: string }[] = [];
+
+  if (tsQueryTerm.length > 0) {
+    // Transcript content search using FTS
+    transcriptResults = await db
+      .select({ meetingId: transcripts.meetingId })
+      .from(transcripts)
+      .innerJoin(meetings, eq(meetings.id, transcripts.meetingId))
+      .where(and(
+        eq(meetings.orgId, data.orgId),
+        sql`${transcripts.rawText} @@ to_tsquery('english', ${tsQueryTerm})`
+      ))
+      .limit(limit);
+
+    // Notes search using FTS
+    notesResults = await db
+      .select({ meetingId: meetingNotes.meetingId })
+      .from(meetingNotes)
+      .innerJoin(meetings, eq(meetings.id, meetingNotes.meetingId))
+      .where(and(
+        eq(meetings.orgId, data.orgId),
+        sql`${meetingNotes.summary} @@ to_tsquery('english', ${tsQueryTerm})`
+      ))
+      .limit(limit);
+  }
 
   // Combine and deduplicate meeting IDs
   const allMeetingIds = new Set<string>();
-  titleResults.forEach((m) => allMeetingIds.add(m.id));
+  titleResults.forEach((m) => allMeetingIds.add(m.meetingId));
   transcriptResults.forEach((r) => allMeetingIds.add(r.meetingId));
   notesResults.forEach((r) => allMeetingIds.add(r.meetingId));
 

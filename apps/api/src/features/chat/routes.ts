@@ -57,6 +57,16 @@ router.post(
   }),
 );
 
+// GET /chat — Get all org-wide chat threads
+router.get(
+  '/chat',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const threads = await chatService.listThreads(req.auth!.orgId);
+    res.json({ success: true, data: threads });
+  }),
+);
+
 // GET /chat/:threadId — Get a chat thread
 router.get(
   '/chat/:threadId',

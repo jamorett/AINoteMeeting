@@ -100,7 +100,31 @@ export async function chat(data: {
     .values({ threadId: thread.id, role: 'user', content: data.message })
     .returning();
 
-  const chunks = await retrieveRelevantChunks(data.orgId, data.message, data.meetingId);
+  let chunks = await retrieveRelevantChunks(data.orgId, data.message, data.meetingId);
+
+  // RAG Re-ranking
+  if (chunks.length > 1) {
+    const rerankPrompt = `Given the question: "${data.message}"
+Which of these chunks are relevant? Return a JSON object with a single key "relevant_indices" containing an array of the indices (0-based) of relevant chunks.
+${chunks.map((c, i) => `[${i}] ${c.text.slice(0, 300).replace(/\n/g, ' ')}`).join('\n')}`;
+
+    try {
+      const rerankResult = await chatCompletion([
+        { role: 'system', content: 'You are a precise relevance ranking assistant. Output only valid JSON.' },
+        { role: 'user', content: rerankPrompt }
+      ], { temperature: 0.1, max_tokens: 150, response_format: { type: 'json_object' }});
+      
+      const parsed = JSON.parse(rerankResult.text || '{}');
+      if (Array.isArray(parsed.relevant_indices) && parsed.relevant_indices.length > 0) {
+        chunks = parsed.relevant_indices
+          .filter((idx: any) => typeof idx === 'number' && idx >= 0 && idx < chunks.length)
+          .map((idx: number) => chunks[idx]);
+      }
+    } catch (e) {
+      logger.warn({ err: e }, 'RAG re-ranking failed, using original chunks');
+    }
+  }
+
   const context = chunks.map((c) => c.text).join('\n\n---\n\n');
 
   // Determine confidence tier

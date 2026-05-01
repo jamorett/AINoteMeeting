@@ -11,6 +11,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  Modal,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -71,6 +72,8 @@ export default function ChatScreen() {
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [isHistoryVisible, setIsHistoryVisible] = useState(false);
+  const [historyThreads, setHistoryThreads] = useState<any[]>([]);
   const flatListRef = useRef<FlatList>(null);
 
   const handleSend = async (overrideMessage?: string) => {
@@ -184,19 +187,78 @@ export default function ChatScreen() {
               Ask questions about your meetings
             </Text>
           </View>
-          {messages.length > 0 && (
+          <View style={{ flexDirection: 'row', gap: spacing.sm }}>
             <Pressable
-              onPress={handleNewChat}
+              onPress={async () => {
+                try {
+                  const res = await api('/chat');
+                  setHistoryThreads(res.data);
+                  setIsHistoryVisible(true);
+                } catch(e) {}
+              }}
               style={styles.newChatButton}
             >
-              <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
-              <Text style={[typography.captionMedium, { color: colors.primary, marginLeft: 4 }]}>
-                New
-              </Text>
+              <Ionicons name="time-outline" size={22} color={colors.primary} />
             </Pressable>
-          )}
+            {messages.length > 0 && (
+              <Pressable
+                onPress={handleNewChat}
+                style={styles.newChatButton}
+              >
+                <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
+                <Text style={[typography.captionMedium, { color: colors.primary, marginLeft: 4 }]}>
+                  New
+                </Text>
+              </Pressable>
+            )}
+          </View>
         </View>
       </View>
+
+      <Modal
+        visible={isHistoryVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setIsHistoryVisible(false)}
+      >
+        <View style={[styles.container, { paddingTop: Platform.OS === 'ios' ? 0 : insets.top }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: spacing['2xl'] }}>
+            <Text style={[typography.h2, { color: colors.textPrimary }]}>Chat History</Text>
+            <Pressable onPress={() => setIsHistoryVisible(false)}>
+              <Ionicons name="close-circle" size={28} color={colors.textTertiary} />
+            </Pressable>
+          </View>
+          <FlatList
+            data={historyThreads}
+            keyExtractor={item => item.id}
+            contentContainerStyle={{ paddingHorizontal: spacing['2xl'], paddingBottom: spacing['2xl'] }}
+            renderItem={({ item }) => (
+              <Pressable
+                style={{ paddingVertical: spacing.lg, borderBottomWidth: 1, borderBottomColor: colors.borderLight }}
+                onPress={async () => {
+                  setIsHistoryVisible(false);
+                  setIsLoading(true);
+                  setThreadId(item.id);
+                  try {
+                    const res = await api(`/chat/${item.id}`);
+                    setMessages(res.data.messages);
+                  } catch(e) {} finally { setIsLoading(false); }
+                }}
+              >
+                <Text style={[typography.bodyMedium, { color: colors.textPrimary }]} numberOfLines={1}>{item.topic}</Text>
+                <Text style={[typography.small, { color: colors.textTertiary, marginTop: spacing.xs }]}>
+                  {new Date(item.updatedAt).toLocaleDateString()}
+                </Text>
+              </Pressable>
+            )}
+            ListEmptyComponent={() => (
+              <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing['2xl'] }]}>
+                No past chats found.
+              </Text>
+            )}
+          />
+        </View>
+      </Modal>
 
       {/* Messages */}
       {messages.length === 0 ? (

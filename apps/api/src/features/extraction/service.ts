@@ -317,10 +317,6 @@ export async function extractNotes(meetingId: string, orgId: string) {
 
     // Add transcript segments to knowledge chunks
     if (segmentsList && segmentsList.length > 0) {
-      let currentChunkText = '';
-      let currentChunkStart = segmentsList[0].startMs;
-      let currentChunkEnd = segmentsList[0].endMs;
-      let segmentCount = 0;
       const speakerMap = new Map(speakersList.map(s => [s.id, s.displayName || s.label]));
 
       const baseTime = meeting.startedAt ? new Date(meeting.startedAt).getTime() : new Date().getTime();
@@ -329,29 +325,33 @@ export async function extractNotes(meetingId: string, orgId: string) {
         return d.toLocaleTimeString('en-US', { hour: '2-digit', minute:'2-digit', hour12: true });
       };
 
-      for (let i = 0; i < segmentsList.length; i++) {
-        const seg = segmentsList[i];
-        const spkLabel = seg.speakerId ? speakerMap.get(seg.speakerId) || 'Unknown' : 'Unknown';
-        currentChunkText += `[${formatAbsTime(seg.startMs)}] ${spkLabel}: ${seg.text}\n`;
-        currentChunkEnd = seg.endMs;
-        segmentCount++;
+      const windowSize = 4;
+      const stepSize = 2;
 
-        // Chunk every 6 segments
-        if (segmentCount >= 6 || i === segmentsList.length - 1) {
-          chunks.push({
-            orgId,
-            meetingId,
-            chunkType: 'transcript_segment',
-            text: `Meeting: ${meeting.title}\nTranscript snippet:\n${currentChunkText.trim()}`,
-            sourceStartMs: currentChunkStart,
-            sourceEndMs: currentChunkEnd,
-          });
-          currentChunkText = '';
-          segmentCount = 0;
-          if (i < segmentsList.length - 1) {
-            currentChunkStart = segmentsList[i + 1].startMs;
-          }
+      for (let i = 0; i < segmentsList.length; i += stepSize) {
+        const chunkSegments = segmentsList.slice(i, i + windowSize);
+        if (chunkSegments.length === 0) break;
+
+        let currentChunkText = '';
+        for (const seg of chunkSegments) {
+          const spkLabel = seg.speakerId ? speakerMap.get(seg.speakerId) || 'Unknown' : 'Unknown';
+          currentChunkText += `[${formatAbsTime(seg.startMs)}] ${spkLabel}: ${seg.text}\n`;
         }
+
+        const currentChunkStart = chunkSegments[0].startMs;
+        const currentChunkEnd = chunkSegments[chunkSegments.length - 1].endMs;
+
+        chunks.push({
+          orgId,
+          meetingId,
+          chunkType: 'transcript_segment',
+          text: `Meeting: ${meeting.title}\nTranscript snippet:\n${currentChunkText.trim()}`,
+          sourceStartMs: currentChunkStart,
+          sourceEndMs: currentChunkEnd,
+        });
+
+        // If this chunk reaches the end of the segments list, we are done
+        if (i + windowSize >= segmentsList.length) break;
       }
     }
 

@@ -48,9 +48,10 @@ interface MeetingsState {
   fetchFolders: () => Promise<void>;
   createFolder: (name: string, description?: string) => Promise<string>;
   setActiveFolder: (id: string | null) => void;
-  fetchMeetings: (search?: string, folderId?: string | null) => Promise<void>;
+  fetchMeetings: (search?: string, folderId?: string | null, page?: number) => Promise<void>;
   fetchMeetingDetail: (id: string) => Promise<void>;
   createMeeting: (data: { title: string; channel: string; languageHint: string; folderId?: string }) => Promise<string>;
+  deleteMeeting: (id: string) => Promise<void>;
   moveMeetingToFolder: (meetingId: string, folderId: string | null) => Promise<void>;
   startMeeting: (id: string) => Promise<void>;
   stopMeeting: (id: string) => Promise<void>;
@@ -97,17 +98,28 @@ export const useMeetingsStore = create<MeetingsState>()(
     get().fetchMeetings('', id);
   },
 
-  fetchMeetings: async (search, folderId) => {
-    set({ isLoading: true, error: null });
+  fetchMeetings: async (search, folderId, page = 1) => {
+    // Only set loading if it's the first page
+    if (page === 1) {
+      set({ isLoading: true, error: null });
+    }
     try {
       const activeFolder = folderId !== undefined ? folderId : get().activeFolderId;
       const params = new URLSearchParams();
       if (search) params.append('search', search);
       if (activeFolder) params.append('folderId', activeFolder);
+      params.append('page', page.toString());
+      params.append('pageSize', '20');
       
       const query = params.toString() ? `?${params.toString()}` : '';
       const res = await api(`/meetings${query}`);
-      set({ meetings: res.data, total: res.total, isLoading: false });
+      
+      set((state) => ({ 
+        meetings: page === 1 ? res.data : [...state.meetings, ...res.data], 
+        total: res.total || 0,
+        page,
+        isLoading: false 
+      }));
     } catch (err: any) {
       set({ error: err.message, isLoading: false });
     }
@@ -134,6 +146,19 @@ export const useMeetingsStore = create<MeetingsState>()(
       return res.data.id;
     } catch (err: any) {
       set({ error: err.message, isLoading: false });
+      throw err;
+    }
+  },
+
+  deleteMeeting: async (id: string) => {
+    try {
+      await api(`/meetings/${id}`, { method: 'DELETE' });
+      set((state) => ({
+        meetings: state.meetings.filter(m => m.id !== id),
+        total: state.total - 1,
+      }));
+    } catch (err: any) {
+      console.error('Failed to delete meeting', err);
       throw err;
     }
   },

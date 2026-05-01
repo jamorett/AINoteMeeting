@@ -14,9 +14,18 @@ import {
   pgEnum,
   index,
   jsonb,
+  customType,
 } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
 import { meetings } from './meetings.js';
 import { users } from './core.js';
+
+// ---- Custom Types ----
+const customTsVector = customType<{ data: string }>({
+  dataType() {
+    return 'tsvector';
+  },
+});
 
 // ---- Enums ----
 export const actionItemStatusEnum = pgEnum('action_item_status', ['open', 'in_progress', 'done', 'cancelled']);
@@ -53,6 +62,7 @@ export const transcripts = pgTable(
     languageDetected: varchar('language_detected', { length: 10 }),
     confidence: real('confidence'),
     rawText: text('raw_text').notNull(),
+    searchVector: customTsVector('search_vector').generatedAlwaysAs(sql`to_tsvector('english', "raw_text")`),
     normalizedText: text('normalized_text'),
     wordCount: integer('word_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -60,6 +70,7 @@ export const transcripts = pgTable(
   },
   (t) => ({
     meetingIdIdx: index('idx_transcripts_meeting_id').on(t.meetingId),
+    searchIdx: index('idx_transcripts_search').using('gin', t.searchVector),
   }),
 );
 
@@ -90,6 +101,7 @@ export const meetingNotes = pgTable(
     meetingId: uuid('meeting_id').references(() => meetings.id, { onDelete: 'cascade' }).notNull(),
     version: integer('version').notNull().default(1),
     summary: text('summary').notNull(),
+    searchVector: customTsVector('search_vector').generatedAlwaysAs(sql`to_tsvector('english', "summary")`),
     executiveSummary: text('executive_summary'),
     detailedNotes: text('detailed_notes'),
     keyTakeaways: jsonb('key_takeaways').$type<string[]>(),
@@ -98,6 +110,7 @@ export const meetingNotes = pgTable(
   },
   (t) => ({
     meetingIdIdx: index('idx_notes_meeting_id').on(t.meetingId),
+    searchIdx: index('idx_meeting_notes_search').using('gin', t.searchVector),
   }),
 );
 

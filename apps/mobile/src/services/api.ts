@@ -2,9 +2,13 @@
 // API Client Service
 // ======================================
 import * as SecureStore from 'expo-secure-store';
+import Constants from 'expo-constants';
+
+// Dynamically detect the dev server IP from Expo's host URI
+const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || '192.168.100.19';
 
 const API_BASE = __DEV__
-  ? 'http://192.168.100.19:3000'
+  ? `http://${devHost}:3000`
   : 'https://your-api.onrender.com';
 
 let accessToken: string | null = null;

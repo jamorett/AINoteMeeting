@@ -4,19 +4,43 @@
 import React, { useEffect } from 'react';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, ActivityIndicator, StyleSheet, Text, Button } from 'react-native';
+import { View, ActivityIndicator, StyleSheet, Text, Pressable } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useAuthStore } from '../src/stores/authStore';
 import { colors, spacing, typography } from '../src/theme';
 
+import { Ionicons } from '@expo/vector-icons';
+
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   return (
     <View style={[styles.splash, { padding: spacing['2xl'] }]}>
-      <Text style={[typography.h2, { color: colors.error, marginBottom: spacing.sm }]}>Something went wrong</Text>
+      <View style={{
+        width: 80, height: 80, borderRadius: 40,
+        backgroundColor: colors.error + '15',
+        alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xl,
+      }}>
+        <Ionicons name="warning-outline" size={40} color={colors.error} />
+      </View>
+      <Text style={[typography.h2, { color: colors.textPrimary, marginBottom: spacing.sm }]}>Something went wrong</Text>
       <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginBottom: spacing.xl }]}>
         {error.message}
       </Text>
-      <Button title="Try Again" onPress={retry} color={colors.primary} />
+      <View style={{ flexDirection: 'row', gap: spacing.md }}>
+        <Pressable
+          onPress={retry}
+          style={{
+            flexDirection: 'row', alignItems: 'center',
+            backgroundColor: colors.primary,
+            paddingHorizontal: spacing.xl, paddingVertical: spacing.md + 2,
+            borderRadius: 12,
+          }}
+        >
+          <Ionicons name="refresh-outline" size={18} color={colors.textOnPrimary} />
+          <Text style={[typography.captionMedium, { color: colors.textOnPrimary, marginLeft: spacing.sm }]}>
+            Try Again
+          </Text>
+        </Pressable>
+      </View>
     </View>
   );
 }

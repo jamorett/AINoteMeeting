@@ -11,7 +11,7 @@ import { config } from '../../config/env.js';
 import { chatCompletion } from '../../services/groq.js';
 import { NotFoundError } from '../../core/errors.js';
 import { logger } from '../../core/logger.js';
-import { pipeline } from '@huggingface/transformers';
+import { getEmbedding } from '../../services/embeddings.js';
 
 const EXTRACTION_PROMPT = `You are a meeting intelligence assistant. Analyze the following meeting transcript and extract structured information.
 
@@ -107,6 +107,12 @@ export async function extractNotes(meetingId: string, orgId: string) {
       fullText = transcript.rawText;
     }
 
+    // Detect single-speaker recordings for better prompt tuning
+    const isSingleSpeaker = speakersList.length <= 1;
+    const speakerPrefix = isSingleSpeaker
+      ? '\nIMPORTANT: This is a solo voice memo recorded by ONE person. Write all notes in first-person perspective (e.g., "I discussed...", "My plan is..."). Do NOT use third-person phrasing like "The speaker mentioned..." or "Speaker 1 discussed...". The speakers array should contain exactly ONE entry.\n'
+      : `\nThis meeting has ${speakersList.length} speakers. Identify each speaker by their conversational context and assign them names/roles when possible.\n`;
+
     const maxChars = 20000;
     const textChunks: string[] = [];
     if (fullText.length <= maxChars) {
@@ -148,7 +154,7 @@ export async function extractNotes(meetingId: string, orgId: string) {
           },
           {
             role: 'user',
-            content: EXTRACTION_PROMPT + '\n\nTRANSCRIPT PART:\n' + chunk,
+            content: EXTRACTION_PROMPT + speakerPrefix + '\n\nTRANSCRIPT PART:\n' + chunk,
           },
         ],
         {
@@ -383,23 +389,10 @@ export async function extractNotes(meetingId: string, orgId: string) {
       });
     }
 
-    // Embeddings generation
-    let extractor: any;
-    try {
-      extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-    } catch (e) {
-      logger.warn({ err: e }, 'Failed to load xenova pipeline for embeddings');
-    }
-
+    // Embeddings generation (using singleton)
     const dbChunks: any[] = [];
     for (const chunk of chunks) {
-      let embedding: number[] | null = null;
-      if (extractor) {
-         try {
-           const output = await extractor(chunk.text, { pooling: 'mean', normalize: true });
-           embedding = Array.from(output.data);
-         } catch(e) {}
-      }
+      const embedding = await getEmbedding(chunk.text);
       dbChunks.push({
          ...chunk,
          embedding

@@ -1,7 +1,7 @@
 // ======================================
 // Chat Tab — Ask questions across meetings
 // ======================================
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,16 @@ import {
   Pressable,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import Animated, {
+  FadeInDown,
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+  Easing,
+} from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Card } from '../../src/components';
@@ -27,6 +36,35 @@ interface Message {
   sources?: Array<{ meetingTitle: string; meetingDate: string }>;
 }
 
+// Animated typing dot
+function TypingDot({ delay }: { delay: number }) {
+  const opacity = useSharedValue(0.3);
+
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(1, { duration: 400, easing: Easing.inOut(Easing.ease) }),
+        withTiming(0.3, { duration: 400, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
+    );
+  }, []);
+
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  return <Animated.View style={[styles.typingDot, style, { marginLeft: delay > 0 ? 4 : 0 }]} />;
+}
+
+const EXAMPLE_QUESTIONS = [
+  "What action items came out of the last meeting?",
+  "What decisions were made recently?",
+  "Summarize my most recent meeting",
+  "What risks were identified?",
+];
+
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
   const [messages, setMessages] = useState<Message[]>([]);
@@ -35,15 +73,16 @@ export default function ChatScreen() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const flatListRef = useRef<FlatList>(null);
 
-  const handleSend = async () => {
-    if (!input.trim() || isLoading) return;
+  const handleSend = async (overrideMessage?: string) => {
+    const messageText = overrideMessage || input.trim();
+    if (!messageText || isLoading) return;
 
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: input.trim(),
+      content: messageText,
     };
 
     setMessages((prev) => [...prev, userMessage]);
@@ -81,6 +120,18 @@ export default function ChatScreen() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  const handleNewChat = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    setMessages([]);
+    setThreadId(null);
+    setInput('');
+  };
+
+  const handleExampleTap = (question: string) => {
+    Haptics.selectionAsync();
+    handleSend(question);
   };
 
   const renderMessage = ({ item, index }: { item: Message; index: number }) => (
@@ -126,10 +177,25 @@ export default function ChatScreen() {
     >
       {/* Header */}
       <View style={styles.header}>
-        <Text style={[typography.hero, { color: colors.textPrimary }]}>Ask</Text>
-        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
-          Ask questions about your meetings
-        </Text>
+        <View style={styles.headerRow}>
+          <View>
+            <Text style={[typography.hero, { color: colors.textPrimary }]}>Ask</Text>
+            <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
+              Ask questions about your meetings
+            </Text>
+          </View>
+          {messages.length > 0 && (
+            <Pressable
+              onPress={handleNewChat}
+              style={styles.newChatButton}
+            >
+              <Ionicons name="add-circle-outline" size={22} color={colors.primary} />
+              <Text style={[typography.captionMedium, { color: colors.primary, marginLeft: 4 }]}>
+                New
+              </Text>
+            </Pressable>
+          )}
+        </View>
       </View>
 
       {/* Messages */}
@@ -141,9 +207,29 @@ export default function ChatScreen() {
             </View>
           </Animated.View>
           <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xl }]}>
-            Ask anything about your past meetings.{'\n'}
-            "What did we decide about the timeline?"
+            Ask anything about your past meetings
           </Text>
+
+          {/* Example questions */}
+          <View style={styles.examplesContainer}>
+            {EXAMPLE_QUESTIONS.map((q, i) => (
+              <Animated.View key={i} entering={FadeInDown.delay(300 + i * 100).duration(400)}>
+                <Pressable
+                  onPress={() => handleExampleTap(q)}
+                  style={({ pressed }) => [
+                    styles.exampleChip,
+                    pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] },
+                  ]}
+                >
+                  <Ionicons name="chatbubble-outline" size={14} color={colors.primary} />
+                  <Text style={[typography.caption, { color: colors.textPrimary, marginLeft: spacing.sm, flex: 1 }]}>
+                    {q}
+                  </Text>
+                  <Ionicons name="arrow-forward" size={14} color={colors.textTertiary} />
+                </Pressable>
+              </Animated.View>
+            ))}
+          </View>
         </View>
       ) : (
         <FlatList
@@ -157,12 +243,12 @@ export default function ChatScreen() {
         />
       )}
 
-      {/* Loading indicator */}
+      {/* Animated typing indicator */}
       {isLoading && (
         <View style={styles.typingContainer}>
-          <View style={styles.typingDot} />
-          <View style={[styles.typingDot, { opacity: 0.6 }]} />
-          <View style={[styles.typingDot, { opacity: 0.3 }]} />
+          <TypingDot delay={0} />
+          <TypingDot delay={1} />
+          <TypingDot delay={2} />
         </View>
       )}
 
@@ -177,11 +263,11 @@ export default function ChatScreen() {
           multiline
           maxLength={2000}
           returnKeyType="send"
-          onSubmitEditing={handleSend}
+          onSubmitEditing={() => handleSend()}
           blurOnSubmit={false}
         />
         <Pressable
-          onPress={handleSend}
+          onPress={() => handleSend()}
           disabled={!input.trim() || isLoading}
           style={({ pressed }) => [
             styles.sendButton,
@@ -203,11 +289,24 @@ const styles = StyleSheet.create({
     paddingTop: spacing.xl,
     paddingBottom: spacing.lg,
   },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+  },
+  newChatButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: borderRadius.md,
+    backgroundColor: colors.primary + '10',
+  },
   emptyState: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing['4xl'],
+    paddingHorizontal: spacing['2xl'],
   },
   emptyIcon: {
     width: 80,
@@ -216,6 +315,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent + '30',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  examplesContainer: {
+    width: '100%',
+    marginTop: spacing['2xl'],
+    gap: spacing.sm,
+  },
+  exampleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: colors.surfaceElevated,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md + 2,
+    borderRadius: borderRadius.md,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
   },
   messageList: {
     paddingHorizontal: spacing['2xl'],

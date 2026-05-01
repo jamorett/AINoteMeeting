@@ -20,6 +20,10 @@ const envSchema = z.object({
   // Groq (free tier)
   GROQ_API_KEY: z.string().min(1),
 
+  // Deepgram (optional — for speaker diarization)
+  DEEPGRAM_API_KEY: z.string().optional(),
+  TRANSCRIPTION_ENGINE: z.enum(['groq', 'deepgram']).default('groq'),
+
   // JWT
   JWT_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),

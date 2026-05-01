@@ -105,7 +105,7 @@ export async function getMeetingDetail(meetingId: string, orgId: string) {
   let speakersList: any[] = [];
   if (transcriptList.length > 0) {
     [segmentsList, speakersList] = await Promise.all([
-      db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptList[0].id)),
+      db.select().from(transcriptSegments).where(eq(transcriptSegments.transcriptId, transcriptList[0].id)).orderBy(transcriptSegments.startMs),
       db.select().from(speakers).where(eq(speakers.meetingId, meetingId)),
     ]);
   }

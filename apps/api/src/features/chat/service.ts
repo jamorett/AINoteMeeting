@@ -6,29 +6,24 @@ import { db } from '../../db/connection.js';
 import { meetings } from '../../db/schema/meetings.js';
 import { knowledgeChunks, chatThreads, chatMessages, chatAnswers, retrievalHits } from '../../db/schema/knowledge.js';
 import { chatCompletion } from '../../services/groq.js';
+import { getEmbedding } from '../../services/embeddings.js';
 import { NotFoundError } from '../../core/errors.js';
 import { logger } from '../../core/logger.js';
-import { pipeline } from '@huggingface/transformers';
 
 const CHAT_SYSTEM_PROMPT = `You are a meeting intelligence assistant. You help users recall and understand information from their past meetings.
 
 RULES:
-1. Answer ONLY based on the provided meeting context. Do not make up information.
-2. If the context does not contain enough information to answer, say so clearly.
-3. Always cite which meeting(s) your answer comes from. If your answer is based on a transcript snippet, you MUST cite the exact absolute timestamp provided in the snippet (e.g., "[02:30 PM]").
-4. Be concise and actionable.
-5. If the question is in Spanish, answer in Spanish. Otherwise answer in English.
-6. Format your answer clearly with bullet points when listing items.`;
+1. Answer based on the provided meeting context. If you are unsure, say so clearly but still try to be helpful.
+2. Always cite which meeting(s) your answer comes from. If your answer is based on a transcript snippet, you MUST cite the exact absolute timestamp provided in the snippet (e.g., "[02:30 PM]").
+3. Be concise and actionable.
+4. If the question is in Spanish, answer in Spanish. Otherwise answer in English.
+5. Format your answer clearly with bullet points when listing items.
+6. If the context is limited or low-confidence, preface your answer with "Based on limited context from your meetings..."
+7. If no context is available, let the user know and suggest rephrasing their question or being more specific.`;
 
 async function retrieveRelevantChunks(orgId: string, query: string, meetingId?: string, limit = 10) {
-  let queryEmbedding: number[] | null = null;
-  try {
-    const extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-    const output = await extractor(query, { pooling: 'mean', normalize: true });
-    queryEmbedding = Array.from(output.data);
-  } catch (e) {
-    logger.warn({ err: e }, 'Failed to embed query');
-  }
+  // Generate embedding for the query using the singleton
+  const queryEmbedding = await getEmbedding(query);
 
   let whereClause;
   if (meetingId) {
@@ -43,6 +38,7 @@ async function retrieveRelevantChunks(orgId: string, query: string, meetingId?: 
   let scoredChunks = [];
 
   if (queryEmbedding) {
+    // Vector search — high quality
     const similarity = sql`1 - (${cosineDistance(knowledgeChunks.embedding, queryEmbedding)})`;
     const chunks = await db
       .select({ chunk: knowledgeChunks, score: similarity })
@@ -53,8 +49,9 @@ async function retrieveRelevantChunks(orgId: string, query: string, meetingId?: 
 
     scoredChunks = chunks.map(c => ({ ...c.chunk, score: c.score as number }));
   } else {
+    // Keyword fallback — fixed regex (was \\\\s+ which split on literal backslashes)
     const chunks = await db.select().from(knowledgeChunks).where(whereClause).limit(limit * 3);
-    const words = query.split(/\\s+/).filter((w) => w.length > 2);
+    const words = query.split(/\s+/).filter((w) => w.length > 2);
     scoredChunks = chunks.map((chunk) => {
       const lowerText = chunk.text.toLowerCase();
       let score = 0;
@@ -106,6 +103,13 @@ export async function chat(data: {
   const chunks = await retrieveRelevantChunks(data.orgId, data.message, data.meetingId);
   const context = chunks.map((c) => c.text).join('\n\n---\n\n');
 
+  // Determine confidence tier
+  const avgScore = chunks.length > 0
+    ? chunks.reduce((sum, c) => sum + (c.score as number), 0) / chunks.length
+    : 0;
+  const hasHighConfidence = chunks.length > 0 && avgScore > 0.5;
+  const hasLowConfidence = chunks.length > 0 && !hasHighConfidence;
+
   const history = await db
     .select()
     .from(chatMessages)
@@ -125,10 +129,12 @@ export async function chat(data: {
     { role: 'system', content: CHAT_SYSTEM_PROMPT },
   ];
 
-  if (context) {
-    llmMessages.push({ role: 'system', content: `MEETING CONTEXT:\n\n${context}` });
+  if (hasHighConfidence) {
+    llmMessages.push({ role: 'system', content: `MEETING CONTEXT (high confidence):\n\n${context}` });
+  } else if (hasLowConfidence) {
+    llmMessages.push({ role: 'system', content: `MEETING CONTEXT (limited relevance — use with caution, let the user know if you're uncertain):\n\n${context}` });
   } else {
-    llmMessages.push({ role: 'system', content: 'No relevant meeting context was found for this query. Let the user know.' });
+    llmMessages.push({ role: 'system', content: 'No relevant meeting context was found for this query. Let the user know, and suggest they rephrase their question or ask about a specific meeting topic. Be helpful and offer example questions they could try.' });
   }
 
   llmMessages.push(...historyMessages);
@@ -159,13 +165,15 @@ export async function chat(data: {
     );
   }
 
+  const confidence = hasHighConfidence ? 0.85 : hasLowConfidence ? 0.5 : 0.2;
+
   const [answer] = await db
     .insert(chatAnswers)
     .values({
       chatMessageId: assistantMessage.id,
       answerText,
       groundedMeetingIds: meetingIds,
-      confidence: chunks.length > 0 ? 0.8 : 0.3,
+      confidence,
     })
     .returning();
 
@@ -176,7 +184,7 @@ export async function chat(data: {
         .where(inArray(meetings.id, meetingIds))
     : [];
 
-  logger.info({ threadId: thread.id, chunks: chunks.length, model: result.model }, 'Chat response generated');
+  logger.info({ threadId: thread.id, chunks: chunks.length, avgScore: avgScore.toFixed(2), confidence, model: result.model }, 'Chat response generated');
 
   return {
     threadId: thread.id,

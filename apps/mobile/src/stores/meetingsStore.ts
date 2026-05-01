@@ -229,8 +229,7 @@ export const useMeetingsStore = create<MeetingsState>()(
       partialize: (state) => ({ 
         meetings: state.meetings, 
         folders: state.folders,
-        currentMeeting: state.currentMeeting 
-      }), // only persist data, not loading states
+      }), // only persist data, not loading states or sensitive meeting details
     }
   )
 );

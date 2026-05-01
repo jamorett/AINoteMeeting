@@ -1,8 +1,8 @@
 // ======================================
 // Processing Screen — Reassuring progress animation
 // ======================================
-import React, { useEffect, useState } from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useState, useRef } from 'react';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
@@ -27,6 +27,16 @@ const steps = [
   { key: 'done', label: 'Notes ready', icon: 'checkmark-circle-outline' },
 ];
 
+/** Wrap a promise with a timeout */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`${label} timed out after ${Math.round(ms / 1000)}s`)), ms)
+    ),
+  ]);
+}
+
 export default function ProcessingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
@@ -34,6 +44,9 @@ export default function ProcessingScreen() {
   const { processFullPipeline } = useMeetingsStore();
   const [currentStep, setCurrentStep] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const hasStarted = useRef(false);
+  const elapsedTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // Progress animation
   const progressWidth = useSharedValue(0);
@@ -51,12 +64,33 @@ export default function ProcessingScreen() {
   }, []);
 
   useEffect(() => {
+    // Guard against double-fire
+    if (hasStarted.current) return;
+    hasStarted.current = true;
     runPipeline();
+
+    return () => {
+      if (elapsedTimerRef.current) clearInterval(elapsedTimerRef.current);
+    };
   }, [id]);
+
+  const startElapsedTimer = () => {
+    const startTime = Date.now();
+    elapsedTimerRef.current = setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startTime) / 1000));
+    }, 1000);
+  };
+
+  const stopElapsedTimer = () => {
+    if (elapsedTimerRef.current) {
+      clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
+    }
+  };
 
   const pollStatus = async () => {
     let attempts = 0;
-    while (attempts < 200) { // arbitrary timeout to prevent infinite loops (~10 mins)
+    while (attempts < 120) { // ~6 minutes max polling
       await new Promise(r => setTimeout(r, 3000));
       
       const store = useMeetingsStore.getState();
@@ -66,14 +100,14 @@ export default function ProcessingScreen() {
       if (!meeting) continue;
 
       if (meeting.transcriptStatus === 'failed' || meeting.notesStatus === 'failed') {
-        throw new Error('Processing failed on server');
+        throw new Error('Processing failed on server. Please try recording again.');
       }
 
       if (meeting.transcriptStatus === 'completed' && meeting.notesStatus !== 'completed' && meeting.notesStatus !== 'processing') {
         setCurrentStep(2);
         progressWidth.value = withTiming(75, { duration: 800 });
         // Kick off extraction
-        await store.extractNotes(id as string);
+        await withTimeout(store.extractNotes(id as string), 120000, 'Extraction');
       }
 
       if (meeting.notesStatus === 'completed') {
@@ -82,27 +116,54 @@ export default function ProcessingScreen() {
       
       attempts++;
     }
-    throw new Error('Processing timed out');
+    throw new Error('Processing timed out. Your recording was saved — try again later.');
   };
 
   const runPipeline = async () => {
     if (!id) return;
 
+    startElapsedTimer();
+
     try {
+      // Check if already transcribing (prevent duplicate runs)
+      const store = useMeetingsStore.getState();
+      await store.fetchMeetingDetail(id);
+      const meeting = useMeetingsStore.getState().currentMeeting;
+
+      if (meeting?.transcriptStatus === 'completed' && meeting?.notesStatus === 'completed') {
+        // Already done — skip straight to viewing
+        stopElapsedTimer();
+        setCurrentStep(3);
+        progressWidth.value = withTiming(100, { duration: 600 });
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        setTimeout(() => router.replace(`/meeting/${id}`), 800);
+        return;
+      }
+
       // Step 1: Upload (already done if coming from recording)
       setCurrentStep(0);
       progressWidth.value = withTiming(25, { duration: 800 });
       await new Promise((r) => setTimeout(r, 500));
 
-      // Step 2: Kick off Transcribe
-      setCurrentStep(1);
-      progressWidth.value = withTiming(50, { duration: 800 });
-      await useMeetingsStore.getState().transcribeMeeting(id);
+      // Step 2: Kick off Transcribe (with timeout)
+      if (!meeting || meeting.transcriptStatus === 'pending') {
+        setCurrentStep(1);
+        progressWidth.value = withTiming(50, { duration: 800 });
+        await withTimeout(
+          useMeetingsStore.getState().transcribeMeeting(id),
+          120000,
+          'Transcription'
+        );
+      } else {
+        setCurrentStep(1);
+        progressWidth.value = withTiming(50, { duration: 400 });
+      }
 
       // Wait via polling
       await pollStatus();
 
       // Step 4: Done
+      stopElapsedTimer();
       setCurrentStep(3);
       progressWidth.value = withTiming(100, { duration: 600 });
 
@@ -113,9 +174,30 @@ export default function ProcessingScreen() {
         router.replace(`/meeting/${id}`);
       }, 1200);
     } catch (err: any) {
+      stopElapsedTimer();
       setError(err.message || 'Processing failed');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     }
+  };
+
+  const handleRetry = () => {
+    setError(null);
+    setCurrentStep(0);
+    setElapsedSec(0);
+    hasStarted.current = false;
+    runPipeline();
+    hasStarted.current = true;
+  };
+
+  const handleCancel = () => {
+    stopElapsedTimer();
+    router.replace('/(tabs)');
+  };
+
+  const formatElapsed = (sec: number) => {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${s.toString().padStart(2, '0')}`;
   };
 
   const progressStyle = useAnimatedStyle(() => ({
@@ -149,7 +231,9 @@ export default function ProcessingScreen() {
         </Animated.Text>
 
         <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.sm }]}>
-          {currentStep < 3 ? 'This may take a moment...' : 'All done!'}
+          {currentStep < 3
+            ? `Processing for ${formatElapsed(elapsedSec)}...`
+            : 'All done!'}
         </Text>
 
         {/* Progress bar */}
@@ -190,11 +274,45 @@ export default function ProcessingScreen() {
         {error && (
           <View style={styles.errorContainer}>
             <Ionicons name="warning-outline" size={20} color={colors.error} />
-            <Text style={[typography.caption, { color: colors.error, marginLeft: spacing.sm }]}>
+            <Text style={[typography.caption, { color: colors.error, marginLeft: spacing.sm, flex: 1 }]}>
               {error}
             </Text>
           </View>
         )}
+
+        {/* Action buttons */}
+        <View style={styles.actionButtons}>
+          {error ? (
+            <>
+              <Pressable
+                onPress={handleRetry}
+                style={[styles.actionButton, { backgroundColor: colors.primary }]}
+              >
+                <Ionicons name="refresh-outline" size={18} color={colors.textOnPrimary} />
+                <Text style={[typography.captionMedium, { color: colors.textOnPrimary, marginLeft: spacing.sm }]}>
+                  Retry
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={handleCancel}
+                style={[styles.actionButton, { backgroundColor: colors.surfaceElevated, borderWidth: 1, borderColor: colors.border }]}
+              >
+                <Text style={[typography.captionMedium, { color: colors.textSecondary }]}>
+                  Go Home
+                </Text>
+              </Pressable>
+            </>
+          ) : currentStep < 3 ? (
+            <Pressable
+              onPress={handleCancel}
+              style={[styles.actionButton, { backgroundColor: 'transparent' }]}
+            >
+              <Text style={[typography.caption, { color: colors.textTertiary }]}>
+                Cancel
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
     </View>
   );
@@ -253,6 +371,18 @@ const styles = StyleSheet.create({
     marginTop: spacing['2xl'],
     padding: spacing.lg,
     backgroundColor: colors.error + '10',
+    borderRadius: borderRadius.md,
+  },
+  actionButtons: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing['2xl'],
+  },
+  actionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.md,
     borderRadius: borderRadius.md,
   },
 });

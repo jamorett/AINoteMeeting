@@ -103,7 +103,7 @@ export default function RecordingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { stopMeeting, uploadAudio } = useMeetingsStore();
+  const { stopMeeting, uploadAudio, currentMeeting, fetchMeetingDetail } = useMeetingsStore();
 
   const [elapsedMs, setElapsedMs] = useState(0);
   const [isRecording, setIsRecording] = useState(true);
@@ -118,6 +118,7 @@ export default function RecordingScreen() {
   const pulseOpacity = useSharedValue(0.3);
 
   useEffect(() => {
+    if (id) fetchMeetingDetail(id);
     startRecording();
     startTimer();
 
@@ -232,6 +233,13 @@ export default function RecordingScreen() {
           Consent active
         </Text>
       </Animated.View>
+
+      {/* Meeting title */}
+      {currentMeeting?.title && (
+        <Text style={[typography.h3, { color: colors.textPrimary, textAlign: 'center', paddingHorizontal: spacing['2xl'] }]}>
+          {currentMeeting.title}
+        </Text>
+      )}
 
       {/* Center content */}
       <View style={styles.center}>

@@ -9,6 +9,8 @@ import { logger } from './core/logger.js';
 import { errorHandler } from './core/middleware.js';
 import { db, testConnection } from './db/connection.js';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import rateLimit from 'express-rate-limit';
+import { isEmbeddingReady } from './services/embeddings.js';
 
 // Routes
 import { authRoutes } from './features/auth/routes.js';
@@ -41,25 +43,42 @@ app.use((req, _res, next) => {
   next();
 });
 
-// ---- Health Check ----
-app.get('/health', (_req, res) => {
+// ---- Health Check (enhanced) ----
+app.get('/health', async (_req, res) => {
+  const dbOk = await testConnection().catch(() => false);
   res.json({
-    status: 'ok',
+    status: dbOk ? 'ok' : 'degraded',
     version: '0.1.0',
     env: config.NODE_ENV,
+    db: dbOk ? 'connected' : 'disconnected',
+    embeddings: isEmbeddingReady() ? 'ready' : 'loading',
+    transcriptionEngine: config.TRANSCRIPTION_ENGINE,
     timestamp: new Date().toISOString(),
   });
+});
+
+// ---- Rate Limiters ----
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 20, // 20 chat messages per minute
+  message: { success: false, error: 'Too many requests. Please wait a moment.' },
+});
+
+const pipelineLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5, // 5 transcription/extraction jobs per minute
+  message: { success: false, error: 'Too many processing requests. Please wait.' },
 });
 
 // ---- API Routes ----
 app.use('/auth', authRoutes);
 app.use('/meetings', meetingRoutes);
 app.use('/meetings', audioRoutes); // /meetings/:id/audio
-app.use('/meetings', transcriptionRoutes); // /meetings/:id/transcribe
-app.use('/meetings', extractionRoutes); // /meetings/:id/extract
+app.use('/meetings', pipelineLimiter, transcriptionRoutes); // /meetings/:id/transcribe
+app.use('/meetings', pipelineLimiter, extractionRoutes); // /meetings/:id/extract
 app.use('/meetings', exportRoutes); // /meetings/:id/export/coda
 app.use('/folders', folderRoutes);
-app.use('/', chatRoutes); // /chat and /meetings/:id/chat
+app.use('/', chatLimiter, chatRoutes); // /chat and /meetings/:id/chat
 app.use('/search', searchRoutes);
 app.use('/audit', auditRoutes);
 
@@ -72,6 +91,7 @@ app.use((_req, res) => {
 app.use(errorHandler);
 
 import { getLLMModel, getSTTModel } from './services/groq.js';
+import { initEmbeddings } from './services/embeddings.js';
 
 // ---- Start Server ----
 async function start() {
@@ -88,10 +108,11 @@ async function start() {
     }
   }
 
-  // Discover available AI models on startup
+  // Discover available AI models and warm up embeddings on startup
   const [sttModel, llmModel] = await Promise.all([
     getSTTModel().catch(() => 'discovery-failed'),
     getLLMModel().catch(() => 'discovery-failed'),
+    initEmbeddings().catch((e) => logger.warn({ err: e }, 'Embeddings warm-up failed')),
   ]);
 
   app.listen(config.PORT, () => {

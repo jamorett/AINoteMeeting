@@ -1,0 +1,111 @@
+// ======================================
+// Meeting Intelligence API — Entry Point
+// ======================================
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import { config } from './config/env.js';
+import { logger } from './core/logger.js';
+import { errorHandler } from './core/middleware.js';
+import { db, testConnection } from './db/connection.js';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
+
+// Routes
+import { authRoutes } from './features/auth/routes.js';
+import { meetingRoutes } from './features/meetings/routes.js';
+import { folderRoutes } from './features/folders/routes.js';
+import { audioRoutes } from './features/audio/routes.js';
+import { transcriptionRoutes } from './features/transcription/routes.js';
+import { extractionRoutes } from './features/extraction/routes.js';
+import { chatRoutes } from './features/chat/routes.js';
+import { searchRoutes } from './features/search/routes.js';
+import { exportRoutes } from './features/export/routes.js';
+import { auditRoutes } from './features/audit/routes.js';
+
+const app = express();
+
+// ---- Global Middleware ----
+app.use(helmet());
+app.use(
+  cors({
+    origin: config.NODE_ENV === 'production' ? false : '*',
+    credentials: true,
+  }),
+);
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
+
+// Request logging
+app.use((req, _res, next) => {
+  logger.debug({ method: req.method, url: req.url }, 'Request');
+  next();
+});
+
+// ---- Health Check ----
+app.get('/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    version: '0.1.0',
+    env: config.NODE_ENV,
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// ---- API Routes ----
+app.use('/auth', authRoutes);
+app.use('/meetings', meetingRoutes);
+app.use('/meetings', audioRoutes); // /meetings/:id/audio
+app.use('/meetings', transcriptionRoutes); // /meetings/:id/transcribe
+app.use('/meetings', extractionRoutes); // /meetings/:id/extract
+app.use('/meetings', exportRoutes); // /meetings/:id/export/coda
+app.use('/folders', folderRoutes);
+app.use('/', chatRoutes); // /chat and /meetings/:id/chat
+app.use('/search', searchRoutes);
+app.use('/audit', auditRoutes);
+
+// ---- 404 handler ----
+app.use((_req, res) => {
+  res.status(404).json({ success: false, error: 'Route not found' });
+});
+
+// ---- Global error handler ----
+app.use(errorHandler);
+
+import { getLLMModel, getSTTModel } from './services/groq.js';
+
+// ---- Start Server ----
+async function start() {
+  const dbOk = await testConnection();
+  if (!dbOk) {
+    logger.warn('⚠️  Starting without database connection — some features will fail');
+  } else {
+    try {
+      logger.info('🔄 Running database migrations...');
+      await migrate(db, { migrationsFolder: './drizzle' });
+      logger.info('✅ Database migrations applied');
+    } catch (e) {
+      logger.error({ err: e }, '❌ Failed to run database migrations');
+    }
+  }
+
+  // Discover available AI models on startup
+  const [sttModel, llmModel] = await Promise.all([
+    getSTTModel().catch(() => 'discovery-failed'),
+    getLLMModel().catch(() => 'discovery-failed'),
+  ]);
+
+  app.listen(config.PORT, () => {
+    logger.info(`🚀 Meeting Intelligence API running on port ${config.PORT}`);
+    logger.info(`📊 Environment: ${config.NODE_ENV}`);
+    logger.info(`🗄️  Database: ${dbOk ? 'Connected' : 'Not connected'}`);
+    logger.info(`🤖 STT Model: ${sttModel}`);
+    logger.info(`🧠 LLM Model: ${llmModel}`);
+  });
+}
+
+start().catch((err) => {
+  logger.fatal({ err }, 'Failed to start server');
+  process.exit(1);
+});
+
+export { app };

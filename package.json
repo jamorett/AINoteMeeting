@@ -1,0 +1,31 @@
+{
+  "name": "meeting-intelligence",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Meeting Intelligence - Turn meetings into structured, searchable, shareable knowledge",
+  "scripts": {
+    "dev:api": "pnpm --filter @meeting-intelligence/api dev",
+    "dev:mobile": "pnpm --filter @meeting-intelligence/mobile start",
+    "build:api": "pnpm --filter @meeting-intelligence/api build",
+    "build:types": "pnpm --filter @meeting-intelligence/shared-types build",
+    "db:generate": "pnpm --filter @meeting-intelligence/api db:generate",
+    "db:migrate": "pnpm --filter @meeting-intelligence/api db:migrate",
+    "db:push": "pnpm --filter @meeting-intelligence/api db:push",
+    "db:studio": "pnpm --filter @meeting-intelligence/api db:studio",
+    "typecheck": "turbo typecheck",
+    "lint": "turbo lint",
+    "clean": "turbo clean"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "react-native-worklets": "0.5.1"
+    }
+  },
+  "dependencies": {
+    "sharp": "^0.34.5"
+  }
+}

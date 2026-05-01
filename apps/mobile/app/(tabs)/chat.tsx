@@ -1,0 +1,295 @@
+// ======================================
+// Chat Tab — Ask questions across meetings
+// ======================================
+import React, { useState, useRef } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  StyleSheet,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { FadeInDown, FadeIn } from 'react-native-reanimated';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { Card } from '../../src/components';
+import { api } from '../../src/services/api';
+import { colors, spacing, typography, borderRadius, shadows } from '../../src/theme';
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: Array<{ meetingTitle: string; meetingDate: string }>;
+}
+
+export default function ChatScreen() {
+  const insets = useSafeAreaInsets();
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [input, setInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const flatListRef = useRef<FlatList>(null);
+
+  const handleSend = async () => {
+    if (!input.trim() || isLoading) return;
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: input.trim(),
+    };
+
+    setMessages((prev) => [...prev, userMessage]);
+    setInput('');
+    setIsLoading(true);
+
+    try {
+      const res = await api('/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: userMessage.content,
+          threadId: threadId || undefined,
+        }),
+      });
+
+      if (!threadId) setThreadId(res.data.threadId);
+
+      const assistantMessage: Message = {
+        id: res.data.message.id,
+        role: 'assistant',
+        content: res.data.answer.answerText,
+        sources: res.data.sources,
+      };
+
+      setMessages((prev) => [...prev, assistantMessage]);
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now().toString() + '-err',
+          role: 'assistant',
+          content: 'Sorry, I could not process your question. Please try again.',
+        },
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const renderMessage = ({ item, index }: { item: Message; index: number }) => (
+    <Animated.View
+      entering={FadeInDown.delay(50).duration(300)}
+      style={[
+        styles.messageBubble,
+        item.role === 'user' ? styles.userBubble : styles.assistantBubble,
+      ]}
+    >
+      <Text
+        style={[
+          typography.body,
+          { color: item.role === 'user' ? colors.textOnPrimary : colors.textPrimary },
+        ]}
+      >
+        {item.content}
+      </Text>
+
+      {item.sources && item.sources.length > 0 && (
+        <View style={styles.sourcesContainer}>
+          <Text style={[typography.label, { color: colors.textTertiary, marginBottom: spacing.xs }]}>
+            SOURCES
+          </Text>
+          {item.sources.map((s, i) => (
+            <View key={i} style={styles.sourceItem}>
+              <Ionicons name="document-text-outline" size={12} color={colors.primary} />
+              <Text style={[typography.small, { color: colors.primary, marginLeft: 4 }]}>
+                {s.meetingTitle}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </Animated.View>
+  );
+
+  return (
+    <KeyboardAvoidingView
+      style={[styles.container, { paddingTop: insets.top }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={0}
+    >
+      {/* Header */}
+      <View style={styles.header}>
+        <Text style={[typography.hero, { color: colors.textPrimary }]}>Ask</Text>
+        <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
+          Ask questions about your meetings
+        </Text>
+      </View>
+
+      {/* Messages */}
+      {messages.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Animated.View entering={FadeIn.delay(200).duration(600)}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="chatbubble-ellipses-outline" size={40} color={colors.accent} />
+            </View>
+          </Animated.View>
+          <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xl }]}>
+            Ask anything about your past meetings.{'\n'}
+            "What did we decide about the timeline?"
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          keyExtractor={(item) => item.id}
+          renderItem={renderMessage}
+          contentContainerStyle={styles.messageList}
+          showsVerticalScrollIndicator={false}
+          onContentSizeChange={() => flatListRef.current?.scrollToEnd()}
+        />
+      )}
+
+      {/* Loading indicator */}
+      {isLoading && (
+        <View style={styles.typingContainer}>
+          <View style={styles.typingDot} />
+          <View style={[styles.typingDot, { opacity: 0.6 }]} />
+          <View style={[styles.typingDot, { opacity: 0.3 }]} />
+        </View>
+      )}
+
+      {/* Input */}
+      <View style={[styles.inputContainer, { paddingBottom: insets.bottom + spacing.sm }]}>
+        <TextInput
+          style={styles.input}
+          value={input}
+          onChangeText={setInput}
+          placeholder="Ask about your meetings..."
+          placeholderTextColor={colors.textTertiary}
+          multiline
+          maxLength={2000}
+          returnKeyType="send"
+          onSubmitEditing={handleSend}
+          blurOnSubmit={false}
+        />
+        <Pressable
+          onPress={handleSend}
+          disabled={!input.trim() || isLoading}
+          style={({ pressed }) => [
+            styles.sendButton,
+            (!input.trim() || isLoading) && { opacity: 0.4 },
+            pressed && { transform: [{ scale: 0.9 }] },
+          ]}
+        >
+          <Ionicons name="arrow-up" size={20} color={colors.textOnPrimary} />
+        </Pressable>
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
+  header: {
+    paddingHorizontal: spacing['2xl'],
+    paddingTop: spacing.xl,
+    paddingBottom: spacing.lg,
+  },
+  emptyState: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing['4xl'],
+  },
+  emptyIcon: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: colors.accent + '30',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  messageList: {
+    paddingHorizontal: spacing['2xl'],
+    paddingBottom: spacing.lg,
+  },
+  messageBubble: {
+    maxWidth: '85%',
+    padding: spacing.lg,
+    borderRadius: borderRadius.lg,
+    marginBottom: spacing.md,
+  },
+  userBubble: {
+    alignSelf: 'flex-end',
+    backgroundColor: colors.primary,
+    borderBottomRightRadius: borderRadius.xs,
+  },
+  assistantBubble: {
+    alignSelf: 'flex-start',
+    backgroundColor: colors.surfaceElevated,
+    borderBottomLeftRadius: borderRadius.xs,
+    ...shadows.sm,
+  },
+  sourcesContainer: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+  },
+  sourceItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.xs,
+  },
+  typingContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: spacing['2xl'],
+    paddingBottom: spacing.sm,
+    gap: 4,
+  },
+  typingDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: colors.textTertiary,
+  },
+  inputContainer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    paddingHorizontal: spacing['2xl'],
+    paddingTop: spacing.sm,
+    backgroundColor: colors.background,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+    gap: spacing.sm,
+  },
+  input: {
+    flex: 1,
+    minHeight: 44,
+    maxHeight: 120,
+    backgroundColor: colors.surfaceElevated,
+    borderRadius: borderRadius.xl,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    ...typography.body,
+    color: colors.textPrimary,
+    borderWidth: 1,
+    borderColor: colors.borderLight,
+  },
+  sendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

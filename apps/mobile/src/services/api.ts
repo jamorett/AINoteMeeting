@@ -1,0 +1,105 @@
+// ======================================
+// API Client Service
+// ======================================
+import * as SecureStore from 'expo-secure-store';
+
+const API_BASE = __DEV__
+  ? 'http://192.168.100.19:3000'
+  : 'https://your-api.onrender.com';
+
+let accessToken: string | null = null;
+
+export async function loadToken() {
+  accessToken = await SecureStore.getItemAsync('accessToken');
+}
+
+export async function saveTokens(access: string, refresh: string) {
+  accessToken = access;
+  await SecureStore.setItemAsync('accessToken', access);
+  await SecureStore.setItemAsync('refreshToken', refresh);
+}
+
+export async function clearTokens() {
+  accessToken = null;
+  await SecureStore.deleteItemAsync('accessToken');
+  await SecureStore.deleteItemAsync('refreshToken');
+}
+
+async function refreshAccessToken(): Promise<boolean> {
+  try {
+    const refreshToken = await SecureStore.getItemAsync('refreshToken');
+    if (!refreshToken) return false;
+
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+
+    if (!res.ok) return false;
+
+    const data = await res.json();
+    await saveTokens(data.data.accessToken, data.data.refreshToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function api<T = any>(
+  path: string,
+  options: RequestInit = {},
+): Promise<{ success: boolean; data?: T; error?: string; [key: string]: any }> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string>),
+  };
+
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+
+  // Auto-refresh on 401
+  if (res.status === 401 && accessToken) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed) {
+      headers.Authorization = `Bearer ${accessToken}`;
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    }
+  }
+
+  const json = await res.json();
+
+  if (!res.ok) {
+    throw new Error(json.error || `Request failed with status ${res.status}`);
+  }
+
+  return json;
+}
+
+export async function apiUpload<T = any>(
+  path: string,
+  formData: FormData,
+): Promise<{ success: boolean; data?: T; error?: string }> {
+  const headers: Record<string, string> = {};
+
+  if (accessToken) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  });
+
+  const json = await res.json();
+
+  if (!res.ok) {
+    throw new Error(json.error || `Upload failed with status ${res.status}`);
+  }
+
+  return json;
+}

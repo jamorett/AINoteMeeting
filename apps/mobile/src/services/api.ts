@@ -74,7 +74,19 @@ export async function api<T = any>(
     }
   }
 
-  const json = await res.json();
+  // Handle empty responses (e.g. 204 No Content from DELETE)
+  if (res.status === 204 || res.headers.get('content-length') === '0') {
+    return { success: true } as any;
+  }
+
+  let json: any;
+  try {
+    json = await res.json();
+  } catch {
+    // If the response body is empty or not valid JSON
+    if (res.ok) return { success: true } as any;
+    throw new Error(`Request failed with status ${res.status}`);
+  }
 
   if (!res.ok) {
     throw new Error(json.error || `Request failed with status ${res.status}`);

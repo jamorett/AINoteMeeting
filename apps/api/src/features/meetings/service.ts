@@ -243,3 +243,119 @@ export async function deleteMeeting(meetingId: string, orgId: string) {
 
   logger.info({ meetingId, orgId }, 'Meeting and assets deleted');
 }
+
+export async function renameSpeaker(meetingId: string, speakerId: string, orgId: string, displayName: string) {
+  // Verify the meeting belongs to this org
+  await getMeeting(meetingId, orgId);
+
+  // Verify the speaker belongs to this meeting
+  const [speaker] = await db
+    .select()
+    .from(speakers)
+    .where(and(eq(speakers.id, speakerId), eq(speakers.meetingId, meetingId)))
+    .limit(1);
+
+  if (!speaker) throw new NotFoundError('Speaker', speakerId);
+
+  // Update speaker with verified name
+  const [updated] = await db
+    .update(speakers)
+    .set({
+      displayName,
+      isKnownPerson: true,
+      isVerified: true,
+    })
+    .where(eq(speakers.id, speakerId))
+    .returning();
+
+  logger.info({ meetingId, speakerId, displayName }, 'Speaker renamed and verified');
+
+  // Rebuild RAG knowledge chunks in background (update speaker names in chunk text)
+  rebuildMeetingChunks(meetingId, orgId).catch(err => {
+    logger.error({ err, meetingId }, 'Failed to rebuild knowledge chunks after speaker rename');
+  });
+
+  return updated;
+}
+
+/**
+ * Rebuild knowledge chunks for a meeting after a speaker is renamed.
+ * Updates all transcript_segment chunks to use the latest speaker names.
+ */
+async function rebuildMeetingChunks(meetingId: string, orgId: string) {
+  const { knowledgeChunks } = await import('../../db/schema/knowledge.js');
+  const { getEmbedding } = await import('../../services/embeddings.js');
+
+  // Get current speakers
+  const meetingSpeakers = await db.select().from(speakers).where(eq(speakers.meetingId, meetingId));
+  const speakerMap = new Map(meetingSpeakers.map(s => [s.id, s.displayName || s.label]));
+
+  // Get current meeting
+  const [meeting] = await db.select().from(meetings).where(eq(meetings.id, meetingId)).limit(1);
+  if (!meeting) return;
+
+  // Get current transcript segments
+  const [transcript] = await db.select().from(transcripts).where(eq(transcripts.meetingId, meetingId)).limit(1);
+  if (!transcript) return;
+
+  const segmentsList = await db
+    .select()
+    .from(transcriptSegments)
+    .where(eq(transcriptSegments.transcriptId, transcript.id))
+    .orderBy(transcriptSegments.startMs);
+
+  if (segmentsList.length === 0) return;
+
+  // Delete old transcript_segment chunks for this meeting
+  await db.delete(knowledgeChunks).where(
+    and(
+      eq(knowledgeChunks.meetingId, meetingId),
+      eq(knowledgeChunks.chunkType, 'transcript_segment'),
+    ),
+  );
+
+  // Rebuild with updated speaker names
+  const baseTime = meeting.startedAt ? new Date(meeting.startedAt).getTime() : new Date().getTime();
+  const formatAbsTime = (offsetMs: number) => {
+    const d = new Date(baseTime + offsetMs);
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  };
+
+  const windowSize = 4;
+  const stepSize = 2;
+  const newChunks: any[] = [];
+
+  for (let i = 0; i < segmentsList.length; i += stepSize) {
+    const chunkSegments = segmentsList.slice(i, i + windowSize);
+    if (chunkSegments.length === 0) break;
+
+    let text = '';
+    for (const seg of chunkSegments) {
+      const spkLabel = seg.speakerId ? speakerMap.get(seg.speakerId) || 'Unknown' : 'Unknown';
+      text += `[${formatAbsTime(seg.startMs)}] ${spkLabel}: ${seg.text}\n`;
+    }
+
+    const embedding = await getEmbedding(`Meeting: ${meeting.title}\nTranscript snippet:\n${text.trim()}`);
+
+    newChunks.push({
+      orgId,
+      meetingId,
+      chunkType: 'transcript_segment',
+      text: `Meeting: ${meeting.title}\nTranscript snippet:\n${text.trim()}`,
+      sourceStartMs: chunkSegments[0].startMs,
+      sourceEndMs: chunkSegments[chunkSegments.length - 1].endMs,
+      embedding,
+    });
+
+    if (i + windowSize >= segmentsList.length) break;
+  }
+
+  if (newChunks.length > 0) {
+    const chunkSize = 500;
+    for (let i = 0; i < newChunks.length; i += chunkSize) {
+      await db.insert(knowledgeChunks).values(newChunks.slice(i, i + chunkSize));
+    }
+  }
+
+  logger.info({ meetingId, chunks: newChunks.length }, 'Knowledge chunks rebuilt with updated speaker names');
+}

@@ -44,6 +44,7 @@ export const speakers = pgTable(
     contributionSummary: text('contribution_summary'),
     identityConfidence: real('identity_confidence'),
     isKnownPerson: boolean('is_known_person').notNull().default(false),
+    isVerified: boolean('is_verified').notNull().default(false),
   },
   (t) => ({
     meetingIdIdx: index('idx_speakers_meeting_id').on(t.meetingId),

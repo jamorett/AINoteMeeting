@@ -14,6 +14,7 @@ import {
   Modal,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import Animated, {
   FadeInDown,
   FadeIn,
@@ -26,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import Markdown from 'react-native-markdown-display';
 import { Card } from '../../src/components';
 import { api } from '../../src/services/api';
 import { colors, spacing, typography, borderRadius, shadows } from '../../src/theme';
@@ -34,7 +36,8 @@ interface Message {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  sources?: Array<{ meetingTitle: string; meetingDate: string }>;
+  confidence?: number;
+  sources?: Array<{ meetingId: string; meetingTitle: string; meetingDate: string }>;
 }
 
 // Animated typing dot
@@ -68,6 +71,7 @@ const EXAMPLE_QUESTIONS = [
 
 export default function ChatScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -107,17 +111,22 @@ export default function ChatScreen() {
         id: res.data.message.id,
         role: 'assistant',
         content: res.data.answer.answerText,
+        confidence: res.data.answer.confidence,
         sources: res.data.sources,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
     } catch (err: any) {
+      console.error('CHAT_FRONTEND_ERROR:', err?.message || err);
+      const errorText = err?.message?.includes('Unauthorized') || err?.message?.includes('401')
+        ? 'Your session has expired. Please log out and log back in.'
+        : `Sorry, I could not process your question. Error: ${err?.message || 'Unknown error'}. Please try again.`;
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now().toString() + '-err',
           role: 'assistant',
-          content: 'Sorry, I could not process your question. Please try again.',
+          content: errorText,
         },
       ]);
     } finally {
@@ -137,6 +146,20 @@ export default function ChatScreen() {
     handleSend(question);
   };
 
+  const mdStyles = {
+    body: { ...typography.body, color: colors.textPrimary },
+    strong: { fontWeight: '700' as const },
+    bullet_list: { marginVertical: 4 },
+    list_item: { marginVertical: 2 },
+    paragraph: { marginTop: 0, marginBottom: 6 },
+  };
+
+  const getConfidenceInfo = (confidence?: number) => {
+    if (!confidence || confidence >= 0.7) return { label: 'High confidence', color: colors.success, icon: 'shield-checkmark-outline' as const };
+    if (confidence >= 0.3) return { label: 'Moderate confidence', color: colors.warning || '#F59E0B', icon: 'alert-circle-outline' as const };
+    return { label: 'Low confidence', color: colors.error, icon: 'help-circle-outline' as const };
+  };
+
   const renderMessage = ({ item, index }: { item: Message; index: number }) => (
     <Animated.View
       entering={FadeInDown.delay(50).duration(300)}
@@ -145,27 +168,55 @@ export default function ChatScreen() {
         item.role === 'user' ? styles.userBubble : styles.assistantBubble,
       ]}
     >
-      <Text
-        style={[
-          typography.body,
-          { color: item.role === 'user' ? colors.textOnPrimary : colors.textPrimary },
-        ]}
-      >
-        {item.content}
-      </Text>
+      {item.role === 'user' ? (
+        <Text style={[typography.body, { color: colors.textOnPrimary }]}>
+          {item.content}
+        </Text>
+      ) : (
+        <Markdown style={mdStyles}>{item.content}</Markdown>
+      )}
 
+      {/* Confidence badge */}
+      {item.role === 'assistant' && item.confidence != null && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, opacity: 0.7 }}>
+          <Ionicons name={getConfidenceInfo(item.confidence).icon} size={12} color={getConfidenceInfo(item.confidence).color} />
+          <Text style={[typography.small, { color: getConfidenceInfo(item.confidence).color, marginLeft: 4 }]}>
+            {getConfidenceInfo(item.confidence).label}
+          </Text>
+        </View>
+      )}
+
+      {/* Tappable source buttons */}
       {item.sources && item.sources.length > 0 && (
         <View style={styles.sourcesContainer}>
-          <Text style={[typography.label, { color: colors.textTertiary, marginBottom: spacing.xs }]}>
+          <Text style={[typography.label, { color: colors.textTertiary, marginBottom: spacing.sm }]}>
             SOURCES
           </Text>
           {item.sources.map((s, i) => (
-            <View key={i} style={styles.sourceItem}>
-              <Ionicons name="document-text-outline" size={12} color={colors.primary} />
-              <Text style={[typography.small, { color: colors.primary, marginLeft: 4 }]}>
-                {s.meetingTitle}
-              </Text>
-            </View>
+            <Pressable
+              key={i}
+              onPress={() => {
+                Haptics.selectionAsync();
+                router.push(`/meeting/${s.meetingId}`);
+              }}
+              style={({ pressed }) => [
+                styles.sourceButton,
+                pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] },
+              ]}
+            >
+              <Ionicons name="document-text-outline" size={16} color={colors.primary} />
+              <View style={{ flex: 1, marginLeft: spacing.sm }}>
+                <Text style={[typography.captionMedium, { color: colors.textPrimary }]} numberOfLines={1}>
+                  {s.meetingTitle}
+                </Text>
+                {s.meetingDate && (
+                  <Text style={[typography.small, { color: colors.textTertiary, marginTop: 2 }]}>
+                    {new Date(s.meetingDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                  </Text>
+                )}
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
+            </Pressable>
           ))}
         </View>
       )}
@@ -194,7 +245,7 @@ export default function ChatScreen() {
                   const res = await api('/chat');
                   setHistoryThreads(res.data);
                   setIsHistoryVisible(true);
-                } catch(e) {}
+                } catch (e) { }
               }}
               style={styles.newChatButton}
             >
@@ -242,7 +293,7 @@ export default function ChatScreen() {
                   try {
                     const res = await api(`/chat/${item.id}`);
                     setMessages(res.data.messages);
-                  } catch(e) {} finally { setIsLoading(false); }
+                  } catch (e) { } finally { setIsLoading(false); }
                 }}
               >
                 <Text style={[typography.bodyMedium, { color: colors.textPrimary }]} numberOfLines={1}>{item.topic}</Text>
@@ -419,11 +470,17 @@ const styles = StyleSheet.create({
     paddingTop: spacing.md,
     borderTopWidth: 1,
     borderTopColor: colors.borderLight,
+    gap: spacing.sm,
   },
-  sourceItem: {
+  sourceButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginTop: spacing.xs,
+    backgroundColor: colors.primary + '08',
+    borderWidth: 1,
+    borderColor: colors.primary + '20',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.md,
   },
   typingContainer: {
     flexDirection: 'row',

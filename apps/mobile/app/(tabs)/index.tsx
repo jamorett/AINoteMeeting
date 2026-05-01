@@ -14,6 +14,7 @@ import {
   Modal,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { FlashList } from '@shopify/flash-list';
@@ -173,7 +174,7 @@ export default function HomeScreen() {
           { text: 'Cancel', style: 'cancel' },
           { 
             text: 'Create', 
-            onPress: async (text) => {
+            onPress: async (text?: string) => {
               if (text) {
                 const newId = await createFolder(text);
                 setActiveFolder(newId);
@@ -203,7 +204,8 @@ export default function HomeScreen() {
       return;
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    router.push('/new-meeting');
+    // Auto-assign the active folder to the new meeting
+    router.push(activeFolderId ? `/new-meeting?folderId=${activeFolderId}` : '/new-meeting');
   };
 
   return (
@@ -268,8 +270,9 @@ export default function HomeScreen() {
           data={meetings}
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => <MeetingCard meeting={item} index={index} />}
+          // @ts-ignore
           estimatedItemSize={120}
-          contentContainerStyle={{ paddingBottom: 200 }}
+          contentContainerStyle={{ paddingBottom: 120 }}
           showsVerticalScrollIndicator={false}
           ListEmptyComponent={!isLoading ? <EmptyState /> : null}
           refreshControl={

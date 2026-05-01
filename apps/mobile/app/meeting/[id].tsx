@@ -1,7 +1,7 @@
 // ======================================
 // Meeting Detail Screen — Structured notes, transcript, chat
 // ======================================
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,6 +12,10 @@ import {
   Alert,
   Share,
   Linking,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -26,6 +30,22 @@ import { colors, spacing, typography, borderRadius, shadows } from '../../src/th
 import Markdown from 'react-native-markdown-display';
 
 type Tab = 'overview' | 'transcript';
+
+// Deterministic speaker color palette
+const SPEAKER_COLORS = [
+  '#6366F1', // Indigo
+  '#8B5CF6', // Violet
+  '#EC4899', // Pink
+  '#F59E0B', // Amber
+  '#10B981', // Emerald
+  '#06B6D4', // Cyan
+  '#F97316', // Orange
+  '#14B8A6', // Teal
+];
+
+function getSpeakerColor(index: number): string {
+  return SPEAKER_COLORS[index % SPEAKER_COLORS.length];
+}
 
 function SectionHeader({ title, count }: { title: string; count?: number }) {
   return (
@@ -42,9 +62,22 @@ export default function MeetingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { currentMeeting, fetchMeetingDetail, isLoading, folders, moveMeetingToFolder } = useMeetingsStore();
+  const { currentMeeting, fetchMeetingDetail, isLoading, folders, moveMeetingToFolder, renameSpeaker } = useMeetingsStore();
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [exporting, setExporting] = useState(false);
+  const [renameModalVisible, setRenameModalVisible] = useState(false);
+  const [renamingSpeaker, setRenamingSpeaker] = useState<{ id: string; name: string } | null>(null);
+  const [renameInput, setRenameInput] = useState('');
+  const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
+
+  // Build speaker color map based on stable order
+  const speakerColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    currentMeeting?.speakers?.forEach((s: any, i: number) => {
+      map.set(s.id, getSpeakerColor(i));
+    });
+    return map;
+  }, [currentMeeting?.speakers]);
 
   useEffect(() => {
     if (id) fetchMeetingDetail(id);
@@ -200,6 +233,60 @@ export default function MeetingDetailScreen() {
           </View>
         </Animated.View>
       </View>
+
+      {/* Who's Here — Speaker overview */}
+      {m.speakers && m.speakers.length > 0 && (
+        <Animated.View entering={FadeIn.delay(100).duration(400)}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ paddingHorizontal: spacing['2xl'], gap: spacing.sm, paddingBottom: spacing.sm }}
+          >
+            {m.speakers.map((s: any, i: number) => {
+              const color = speakerColorMap.get(s.id) || colors.textTertiary;
+              const initials = (s.displayName || s.label || '?').split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
+              return (
+                <Pressable
+                  key={s.id}
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setRenamingSpeaker({ id: s.id, name: s.displayName || s.label });
+                    setRenameInput(s.displayName || s.label);
+                    setRenameModalVisible(true);
+                  }}
+                  style={({ pressed }) => [
+                    {
+                      alignItems: 'center',
+                      paddingHorizontal: spacing.sm,
+                      paddingVertical: spacing.xs,
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                  ]}
+                >
+                  <View style={[
+                    {
+                      width: 44, height: 44, borderRadius: 22,
+                      backgroundColor: color + '20',
+                      borderWidth: 2, borderColor: color,
+                      alignItems: 'center', justifyContent: 'center',
+                    },
+                  ]}>
+                    <Text style={{ color, fontWeight: '700', fontSize: 14 }}>{initials}</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4, gap: 2 }}>
+                    <Text style={[typography.small, { color: colors.textPrimary }]} numberOfLines={1}>
+                      {s.displayName || s.label}
+                    </Text>
+                    {!s.isVerified && s.isKnownPerson && (
+                      <Ionicons name="sparkles" size={10} color={colors.accent} />
+                    )}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </Animated.View>
+      )}
 
       {/* Tab bar */}
       <View style={detailStyles.tabBar}>
@@ -357,53 +444,207 @@ export default function MeetingDetailScreen() {
         )}
 
         {activeTab === 'transcript' && (
-          <Animated.View entering={FadeInDown.duration(300)} style={{ flex: 1, paddingHorizontal: spacing['2xl'] }}>
-            {m.segments && m.segments.length > 0 ? (
-              <FlashList
-                data={m.segments}
-                keyExtractor={(item: any) => item.id}
-                estimatedItemSize={80}
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingBottom: spacing['6xl'] }}
-                renderItem={({ item: seg }) => {
-                  const speaker = m.speakers?.find((s: any) => s.id === seg.speakerId);
-                  const speakerName = speaker?.displayName || speaker?.label || 'Speaker';
-                  
-                  const formatTime = (ms: number) => {
-                    const totalSec = Math.floor(ms / 1000);
-                    const mins = Math.floor(totalSec / 60);
-                    const secs = totalSec % 60;
-                    return `[${mins}:${secs.toString().padStart(2, '0')}]`;
-                  };
-                  
+          <Animated.View entering={FadeInDown.duration(300)} style={{ flex: 1 }}>
+            {/* Speaker filter chips */}
+            {m.speakers && m.speakers.length > 1 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ paddingHorizontal: spacing['2xl'], gap: spacing.sm, paddingBottom: spacing.md }}
+              >
+                <Pressable
+                  onPress={() => setSpeakerFilter(null)}
+                  style={[
+                    {
+                      paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+                      borderRadius: borderRadius.full,
+                      backgroundColor: speakerFilter === null ? colors.primary : colors.surfaceElevated,
+                    },
+                  ]}
+                >
+                  <Text style={[typography.smallMedium, { color: speakerFilter === null ? colors.textOnPrimary : colors.textPrimary }]}>
+                    All
+                  </Text>
+                </Pressable>
+                {m.speakers.map((s: any, i: number) => {
+                  const color = speakerColorMap.get(s.id) || colors.textTertiary;
+                  const isActive = speakerFilter === s.id;
                   return (
-                    <View style={{ marginBottom: spacing.md }}>
-                      <Text style={[typography.label, { color: colors.primary, marginBottom: 4 }]}>
-                        {formatTime(seg.startMs)} {speakerName}
+                    <Pressable
+                      key={s.id}
+                      onPress={() => setSpeakerFilter(isActive ? null : s.id)}
+                      style={[
+                        {
+                          paddingHorizontal: spacing.md, paddingVertical: spacing.sm,
+                          borderRadius: borderRadius.full,
+                          backgroundColor: isActive ? color : colors.surfaceElevated,
+                          borderWidth: 1,
+                          borderColor: isActive ? color : 'transparent',
+                        },
+                      ]}
+                    >
+                      <Text style={[typography.smallMedium, { color: isActive ? '#fff' : colors.textPrimary }]}>
+                        {s.displayName || s.label}
                       </Text>
-                      <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24 }]}>
-                        {seg.text}
-                      </Text>
-                    </View>
+                    </Pressable>
                   );
-                }}
-              />
-            ) : m.transcript ? (
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing['6xl'] }}>
-                <Card variant="elevated" padding="lg">
-                  <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 26 }]}>{m.transcript.rawText}</Text>
-                </Card>
+                })}
               </ScrollView>
-            ) : (
-              <Card variant="default" style={detailStyles.emptyCard}>
-                <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
-                  No transcript available
-                </Text>
-              </Card>
             )}
+
+            {/* Transcript segments */}
+            <View style={{ flex: 1, paddingHorizontal: spacing['2xl'] }}>
+              {m.segments && m.segments.length > 0 ? (
+                <FlashList
+                  data={speakerFilter ? m.segments.filter((seg: any) => seg.speakerId === speakerFilter) : m.segments}
+                  keyExtractor={(item: any) => item.id}
+                  // @ts-ignore
+                  estimatedItemSize={80}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: spacing['6xl'] }}
+                  renderItem={({ item: seg }) => {
+                    const speaker = m.speakers?.find((s: any) => s.id === seg.speakerId);
+                    const speakerName = speaker?.displayName || speaker?.label || 'Speaker';
+                    const color = speakerColorMap.get(seg.speakerId) || colors.textTertiary;
+                    
+                    const formatTime = (ms: number) => {
+                      const totalSec = Math.floor(ms / 1000);
+                      const mins = Math.floor(totalSec / 60);
+                      const secs = totalSec % 60;
+                      return `${mins}:${secs.toString().padStart(2, '0')}`;
+                    };
+                    
+                    return (
+                      <View style={{ marginBottom: spacing.md, flexDirection: 'row' }}>
+                        {/* Color bar */}
+                        <View style={{ width: 3, borderRadius: 2, backgroundColor: color, marginRight: spacing.md, marginTop: 2 }} />
+                        <View style={{ flex: 1 }}>
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+                            <Pressable
+                              onPress={() => {
+                                if (!speaker) return;
+                                Haptics.selectionAsync();
+                                setRenamingSpeaker({ id: speaker.id, name: speakerName });
+                                setRenameInput(speakerName);
+                                setRenameModalVisible(true);
+                              }}
+                            >
+                              <Text style={[typography.label, { color }]}>
+                                {speakerName}
+                              </Text>
+                            </Pressable>
+                            {speaker && !speaker.isVerified && speaker.isKnownPerson && (
+                              <Ionicons name="sparkles" size={10} color={colors.accent} />
+                            )}
+                            <Text style={[typography.small, { color: colors.textTertiary }]}>
+                              {formatTime(seg.startMs)}
+                            </Text>
+                          </View>
+                          <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24, marginTop: 2 }]}>
+                            {seg.text}
+                          </Text>
+                        </View>
+                      </View>
+                    );
+                  }}
+                />
+              ) : m.transcript ? (
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: spacing['6xl'] }}>
+                  <Card variant="elevated" padding="lg">
+                    <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 26 }]}>{m.transcript.rawText}</Text>
+                  </Card>
+                </ScrollView>
+              ) : (
+                <Card variant="default" style={detailStyles.emptyCard}>
+                  <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center' }]}>
+                    No transcript available
+                  </Text>
+                </Card>
+              )}
+            </View>
           </Animated.View>
         )}
       </View>
+
+      {/* Rename Speaker Modal */}
+      <Modal
+        visible={renameModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRenameModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{
+            flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+            justifyContent: 'center', alignItems: 'center',
+            padding: spacing['2xl'],
+          }}
+        >
+          <Animated.View entering={FadeIn.duration(200)} style={{
+            width: '100%', backgroundColor: colors.background,
+            borderRadius: borderRadius.lg, padding: spacing['2xl'],
+            ...shadows.lg,
+          }}>
+            <Text style={[typography.h3, { color: colors.textPrimary, marginBottom: spacing.sm }]}>Rename Speaker</Text>
+            <Text style={[typography.body, { color: colors.textSecondary, marginBottom: spacing.lg }]}>
+              Enter the correct name for this speaker
+            </Text>
+            
+            <TextInput
+              style={{
+                backgroundColor: colors.surfaceElevated,
+                borderRadius: borderRadius.md,
+                paddingHorizontal: spacing.md,
+                height: 48,
+                borderWidth: 1,
+                borderColor: colors.borderLight,
+                ...typography.body,
+                color: colors.textPrimary,
+                marginBottom: spacing.xl,
+              }}
+              placeholder="e.g. John Doe"
+              placeholderTextColor={colors.textTertiary}
+              value={renameInput}
+              onChangeText={setRenameInput}
+              autoFocus
+              autoCapitalize="words"
+            />
+            
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.md }}>
+              <Pressable
+                onPress={() => {
+                  setRenameModalVisible(false);
+                  setRenamingSpeaker(null);
+                  setRenameInput('');
+                }}
+                style={{ paddingHorizontal: spacing.xl, paddingVertical: spacing.md, borderRadius: borderRadius.md }}
+              >
+                <Text style={[typography.bodyMedium, { color: colors.textSecondary }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={async () => {
+                  if (renamingSpeaker && renameInput.trim() && id) {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    try {
+                      await renameSpeaker(id, renamingSpeaker.id, renameInput.trim());
+                    } catch {}
+                    setRenameModalVisible(false);
+                    setRenamingSpeaker(null);
+                    setRenameInput('');
+                  }
+                }}
+                style={{
+                  paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
+                  borderRadius: borderRadius.md, backgroundColor: colors.primary,
+                }}
+              >
+                <Text style={[typography.bodyMedium, { color: colors.textOnPrimary }]}>Save</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }

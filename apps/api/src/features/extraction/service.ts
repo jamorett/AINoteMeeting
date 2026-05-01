@@ -209,15 +209,27 @@ export async function extractNotes(meetingId: string, orgId: string) {
       const existingSpeakers = await db.select().from(speakers).where(eq(speakers.meetingId, meetingId));
       
       if (existingSpeakers.length > 0) {
-        // Update existing speakers (created by transcription) instead of inserting duplicates
+        // Update existing speakers (created by transcription) — but SKIP human-verified ones
         for (let i = 0; i < Math.min(existingSpeakers.length, extracted.speakers.length); i++) {
+          const existing = existingSpeakers[i];
           const s = extracted.speakers[i];
+
+          // Never overwrite a speaker the user has manually verified
+          if (existing.isVerified) {
+            // Still update contribution summary and role if missing
+            await db.update(speakers).set({
+              contributionSummary: existing.contributionSummary || s.contributionSummary,
+              role: existing.role || s.role,
+            }).where(eq(speakers.id, existing.id));
+            continue;
+          }
+
           await db.update(speakers).set({
             displayName: s.displayName || s.label,
             role: s.role,
             contributionSummary: s.contributionSummary,
             isKnownPerson: !!s.displayName,
-          }).where(eq(speakers.id, existingSpeakers[i].id));
+          }).where(eq(speakers.id, existing.id));
         }
         
         // If the LLM extracted more speakers than transcription found, insert the rest

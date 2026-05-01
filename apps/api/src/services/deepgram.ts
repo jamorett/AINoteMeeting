@@ -1,7 +1,7 @@
 // ======================================
 // Deepgram Transcription Service (Speaker Diarization)
 // ======================================
-import { createClient, DeepgramClient } from '@deepgram/sdk';
+import { DeepgramClient } from '@deepgram/sdk';
 import { config } from '../config/env.js';
 import { logger } from '../core/logger.js';
 
@@ -12,7 +12,7 @@ function getClient(): DeepgramClient {
     if (!config.DEEPGRAM_API_KEY) {
       throw new Error('DEEPGRAM_API_KEY is not configured. Add it to your .env file.');
     }
-    deepgramClient = createClient(config.DEEPGRAM_API_KEY);
+    deepgramClient = new DeepgramClient({ apiKey: config.DEEPGRAM_API_KEY });
   }
   return deepgramClient;
 }
@@ -46,28 +46,29 @@ export async function transcribeWithDeepgram(
 
   logger.info({ language: options.language, size: audioBuffer.length }, 'Sending audio to Deepgram');
 
-  const { result, error } = await client.listen.prerecorded.transcribeFile(
-    audioBuffer,
-    {
-      model: 'nova-3',
-      smart_format: true,
-      diarize: true,
-      utterances: true,
-      paragraphs: true,
-      language: options.language === 'mixed' ? undefined : options.language || 'en',
-      detect_language: !options.language || options.language === 'mixed',
-      punctuate: true,
-      filler_words: false,
-      mimetype: options.mimetype || 'audio/mp4',
-    },
-  );
-
-  if (error) {
+  let transcriptionResult: any;
+  try {
+    const response = await client.listen.v1.media.transcribeFile(
+      audioBuffer,
+      {
+        model: 'nova-3',
+        smart_format: true,
+        diarize: true,
+        utterances: true,
+        paragraphs: true,
+        language: options.language === 'mixed' ? undefined : options.language || 'en',
+        detect_language: !options.language || options.language === 'mixed',
+        punctuate: true,
+        filler_words: false,
+      }
+    );
+    transcriptionResult = response;
+  } catch (error: any) {
     logger.error({ error }, 'Deepgram transcription failed');
-    throw new Error(`Deepgram transcription failed: ${error.message}`);
+    throw new Error(`Deepgram transcription failed: ${error.message || String(error)}`);
   }
 
-  const channel = result.results?.channels?.[0];
+  const channel = transcriptionResult?.result?.results?.channels?.[0] || transcriptionResult?.results?.channels?.[0];
   if (!channel) {
     throw new Error('Deepgram returned no transcription results');
   }
@@ -76,7 +77,7 @@ export async function transcribeWithDeepgram(
   const fullText = channel.alternatives?.[0]?.transcript || '';
 
   // Build segments from utterances (these have speaker labels)
-  const utterances = result.results?.utterances || [];
+  const utterances = transcriptionResult?.result?.results?.utterances || transcriptionResult?.results?.utterances || [];
   const segments = utterances.map((u: any) => ({
     text: u.transcript,
     start: u.start,
@@ -116,9 +117,9 @@ export async function transcribeWithDeepgram(
   }
 
   // Collect unique speakers
-  const uniqueSpeakers = [...new Set(segments.map((s: any) => s.speaker))].sort();
+  const uniqueSpeakers = Array.from(new Set<number>(segments.map((s: any) => s.speaker as number))).sort();
 
-  const detectedLanguage = result.results?.channels?.[0]?.detected_language || options.language || 'en';
+  const detectedLanguage = transcriptionResult?.result?.results?.channels?.[0]?.detected_language || transcriptionResult?.results?.channels?.[0]?.detected_language || options.language || 'en';
 
   logger.info({
     speakers: uniqueSpeakers.length,

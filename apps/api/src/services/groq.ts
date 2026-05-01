@@ -173,6 +173,40 @@ export async function chatCompletion(
 }
 
 /**
+ * Fast chat completion using the smallest available model.
+ * Ideal for simple tasks like re-ranking, classification, intent detection.
+ */
+export async function chatCompletionFast(
+  messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  options: {
+    temperature?: number;
+    max_tokens?: number;
+    response_format?: { type: string };
+  } = {},
+): Promise<{ text: string; model: string }> {
+  const fastModels = ['llama-3.1-8b-instant', 'llama3-8b-8192', 'gemma2-9b-it'];
+
+  for (const model of fastModels) {
+    try {
+      const completion = await groq.chat.completions.create({
+        model,
+        messages,
+        temperature: options.temperature ?? 0.1,
+        max_tokens: options.max_tokens ?? 500,
+        response_format: options.response_format as any,
+      });
+      return { text: completion.choices[0]?.message?.content || '', model };
+    } catch (err: any) {
+      if (err.status === 404 || err.status === 400) continue;
+      throw err;
+    }
+  }
+
+  // Fall back to the main model if no fast model is available
+  return chatCompletion(messages, options);
+}
+
+/**
  * Executes an audio transcription with automatic model fallback.
  */
 export async function transcribeAudio(

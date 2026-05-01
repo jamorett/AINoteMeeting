@@ -4,22 +4,30 @@
 import { eq, and, desc, ilike, sql, inArray, cosineDistance } from 'drizzle-orm';
 import { db } from '../../db/connection.js';
 import { meetings } from '../../db/schema/meetings.js';
+import { users } from '../../db/schema/core.js';
 import { knowledgeChunks, chatThreads, chatMessages, chatAnswers, retrievalHits } from '../../db/schema/knowledge.js';
-import { chatCompletion } from '../../services/groq.js';
+import { chatCompletion, chatCompletionFast } from '../../services/groq.js';
 import { getEmbedding } from '../../services/embeddings.js';
 import { NotFoundError } from '../../core/errors.js';
 import { logger } from '../../core/logger.js';
 
-const CHAT_SYSTEM_PROMPT = `You are a meeting intelligence assistant. You help users recall and understand information from their past meetings.
+function buildSystemPrompt(userName?: string): string {
+  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+  const greeting = userName ? `The user's name is ${userName}.` : '';
+  return `You are a meeting intelligence assistant. You help users recall and understand information from their past meetings.
+
+Today's date is ${today}. ${greeting}
 
 RULES:
 1. Answer based on the provided meeting context. If you are unsure, say so clearly but still try to be helpful.
 2. Always cite which meeting(s) your answer comes from. If your answer is based on a transcript snippet, you MUST cite the exact absolute timestamp provided in the snippet (e.g., "[02:30 PM]").
 3. Be concise and actionable.
 4. If the question is in Spanish, answer in Spanish. Otherwise answer in English.
-5. Format your answer clearly with bullet points when listing items.
+5. Format your answer using **Markdown**: use bullet points, bold text, and clear structure when listing items.
 6. If the context is limited or low-confidence, preface your answer with "Based on limited context from your meetings..."
-7. If no context is available, let the user know and suggest rephrasing their question or being more specific.`;
+7. If no context is available, let the user know and suggest rephrasing their question or being more specific.
+8. When greeting the user or in casual conversation, be warm and friendly. Suggest specific questions they could ask based on their meetings.`;
+}
 
 async function retrieveRelevantChunks(orgId: string, query: string, meetingId?: string, limit = 10) {
   // Generate embedding for the query using the singleton
@@ -43,7 +51,7 @@ async function retrieveRelevantChunks(orgId: string, query: string, meetingId?: 
     const chunks = await db
       .select({ chunk: knowledgeChunks, score: similarity })
       .from(knowledgeChunks)
-      .where(whereClause)
+      .where(and(whereClause, sql`${knowledgeChunks.embedding} IS NOT NULL`))
       .orderBy(desc(similarity))
       .limit(limit);
 
@@ -73,6 +81,13 @@ export async function chat(data: {
   message: string;
   threadId?: string;
 }) {
+  // Fetch user's name for personalized prompt
+  let userName: string | undefined;
+  try {
+    const [user] = await db.select({ fullName: users.fullName }).from(users).where(eq(users.id, data.userId)).limit(1);
+    userName = user?.fullName || undefined;
+  } catch { /* non-critical */ }
+
   let thread;
   if (data.threadId) {
     const [existing] = await db
@@ -102,14 +117,14 @@ export async function chat(data: {
 
   let chunks = await retrieveRelevantChunks(data.orgId, data.message, data.meetingId);
 
-  // RAG Re-ranking
-  if (chunks.length > 1) {
+  // RAG Re-ranking — only when there are many chunks (>5), using the fast 8B model
+  if (chunks.length > 5) {
     const rerankPrompt = `Given the question: "${data.message}"
 Which of these chunks are relevant? Return a JSON object with a single key "relevant_indices" containing an array of the indices (0-based) of relevant chunks.
 ${chunks.map((c, i) => `[${i}] ${c.text.slice(0, 300).replace(/\n/g, ' ')}`).join('\n')}`;
 
     try {
-      const rerankResult = await chatCompletion([
+      const rerankResult = await chatCompletionFast([
         { role: 'system', content: 'You are a precise relevance ranking assistant. Output only valid JSON.' },
         { role: 'user', content: rerankPrompt }
       ], { temperature: 0.1, max_tokens: 150, response_format: { type: 'json_object' }});
@@ -125,7 +140,11 @@ ${chunks.map((c, i) => `[${i}] ${c.text.slice(0, 300).replace(/\n/g, ' ')}`).joi
     }
   }
 
-  const context = chunks.map((c) => c.text).join('\n\n---\n\n');
+  // Build context with chunk type prefixes
+  const context = chunks.map((c) => {
+    const typePrefix = c.chunkType ? `[${(c.chunkType as string).toUpperCase().replace('_', ' ')}] ` : '';
+    return `${typePrefix}${c.text}`;
+  }).join('\n\n---\n\n');
 
   // Determine confidence tier
   const avgScore = chunks.length > 0
@@ -150,7 +169,7 @@ ${chunks.map((c, i) => `[${i}] ${c.text.slice(0, 300).replace(/\n/g, ' ')}`).joi
     }));
 
   const llmMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-    { role: 'system', content: CHAT_SYSTEM_PROMPT },
+    { role: 'system', content: buildSystemPrompt(userName) },
   ];
 
   if (hasHighConfidence) {

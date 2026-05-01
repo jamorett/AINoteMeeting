@@ -124,4 +124,24 @@ router.delete(
   }),
 );
 
+// PATCH /meetings/:id/speakers/:speakerId — Rename a speaker
+const renameSpeakerSchema = z.object({
+  displayName: z.string().min(1).max(255),
+});
+
+router.patch(
+  '/:id/speakers/:speakerId',
+  requireAuth,
+  validate(renameSpeakerSchema),
+  asyncHandler(async (req, res) => {
+    const updated = await meetingService.renameSpeaker(
+      String(req.params.id),
+      String(req.params.speakerId),
+      req.auth!.orgId,
+      req.body.displayName,
+    );
+    res.json({ success: true, data: updated });
+  }),
+);
+
 export { router as meetingRoutes };

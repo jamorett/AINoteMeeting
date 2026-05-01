@@ -3,7 +3,7 @@
 // ======================================
 import React, { useState } from 'react';
 import { View, Text, TextInput, StyleSheet, ScrollView, Pressable } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,11 +15,15 @@ import { colors, spacing, typography, borderRadius } from '../src/theme';
 export default function NewMeetingScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { createMeeting, startMeeting, isLoading } = useMeetingsStore();
+  const { folderId } = useLocalSearchParams<{ folderId?: string }>();
+  const { createMeeting, startMeeting, folders, isLoading } = useMeetingsStore();
 
   const [title, setTitle] = useState('');
   const [channel, setChannel] = useState<'in_person' | 'virtual' | 'hybrid'>('in_person');
   const [language, setLanguage] = useState<'en' | 'es' | 'mixed'>('en');
+
+  // Find the folder name if we have a folderId
+  const folderName = folderId ? folders.find(f => f.id === folderId)?.name : undefined;
 
   const channels = [
     { key: 'in_person', label: 'In Person', icon: 'people-outline' },
@@ -41,6 +45,7 @@ export default function NewMeetingScreen() {
         title: meetingTitle,
         channel,
         languageHint: language,
+        folderId: folderId || undefined,
       });
       await startMeeting(meetingId);
       router.replace(`/recording/${meetingId}`);
@@ -66,6 +71,14 @@ export default function NewMeetingScreen() {
         <Text style={[typography.body, { color: colors.textSecondary, marginTop: spacing.xs }]}>
           Set up and start recording
         </Text>
+        {folderName && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm }}>
+            <Ionicons name="folder-outline" size={14} color={colors.accent} />
+            <Text style={[typography.small, { color: colors.accent, marginLeft: 4 }]}>
+              Saving to "{folderName}"
+            </Text>
+          </View>
+        )}
       </Animated.View>
 
       {/* Title */}

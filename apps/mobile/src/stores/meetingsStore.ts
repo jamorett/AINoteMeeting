@@ -59,6 +59,7 @@ interface MeetingsState {
   transcribeMeeting: (id: string) => Promise<void>;
   extractNotes: (id: string) => Promise<void>;
   processFullPipeline: (id: string) => Promise<void>;
+  renameSpeaker: (meetingId: string, speakerId: string, newName: string) => Promise<void>;
   clearError: () => void;
 }
 
@@ -247,6 +248,33 @@ export const useMeetingsStore = create<MeetingsState>()(
   },
 
       clearError: () => set({ error: null }),
+
+      renameSpeaker: async (meetingId: string, speakerId: string, newName: string) => {
+        // Optimistic update — instantly show the new name in UI
+        set((state) => {
+          if (!state.currentMeeting || state.currentMeeting.id !== meetingId) return state;
+          return {
+            currentMeeting: {
+              ...state.currentMeeting,
+              speakers: state.currentMeeting.speakers.map((s: any) =>
+                s.id === speakerId ? { ...s, displayName: newName, isVerified: true } : s,
+              ),
+            },
+          };
+        });
+
+        try {
+          await api(`/meetings/${meetingId}/speakers/${speakerId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ displayName: newName }),
+          });
+        } catch (err: any) {
+          console.error('Failed to rename speaker', err);
+          // Revert on failure by re-fetching
+          await get().fetchMeetingDetail(meetingId);
+          throw err;
+        }
+      },
     }),
     {
       name: 'meetings-storage',

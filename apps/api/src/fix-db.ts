@@ -11,7 +11,7 @@ async function fix() {
       await db.execute(sql`ALTER TABLE "meetings" ADD COLUMN "share_token" varchar(128);`);
       await db.execute(sql`ALTER TABLE "meetings" ADD CONSTRAINT "meetings_share_token_unique" UNIQUE("share_token");`);
       console.log('Added missing columns successfully.');
-    } catch (e) {
+    } catch (e: any) {
       console.log('Columns already exist or error:', e.message);
     }
     console.log('Truncated meetings table.');

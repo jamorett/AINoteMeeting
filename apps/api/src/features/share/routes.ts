@@ -23,7 +23,7 @@ router.get(
       title: meetings.title,
     })
     .from(meetings)
-    .where(eq(meetings.shareToken, shareToken))
+    .where(eq(meetings.shareToken, shareToken as string))
     .limit(1);
 
     if (!meeting) {

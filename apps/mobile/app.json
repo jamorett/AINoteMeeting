@@ -26,7 +26,9 @@
         "backgroundColor": "#FFFBF1"
       },
       "permissions": [
-        "RECORD_AUDIO"
+        "RECORD_AUDIO",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
       ],
       "package": "com.meetingintelligence.app"
     },
@@ -44,6 +46,12 @@
         }
       ],
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "90d3d2d4-ac1a-4c2f-94e5-7818179413b6"
+      }
+    }
   }
 }

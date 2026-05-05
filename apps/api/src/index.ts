@@ -119,7 +119,7 @@ async function start() {
     initEmbeddings().catch((e) => logger.warn({ err: e }, 'Embeddings warm-up failed')),
   ]);
 
-  app.listen(config.PORT, () => {
+  app.listen(config.PORT, '0.0.0.0', () => {
     logger.info(`🚀 Meeting Intelligence API running on port ${config.PORT}`);
     logger.info(`📊 Environment: ${config.NODE_ENV}`);
     logger.info(`🗄️  Database: ${dbOk ? 'Connected' : 'Not connected'}`);

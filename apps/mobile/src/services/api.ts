@@ -10,7 +10,7 @@ const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || '192.168.100.19'
 
 const API_BASE = __DEV__
   ? `http://${devHost}:3000`
-  : 'https://your-api.onrender.com';
+  : 'https://meeting-intelligenceapi-production-ac00.up.railway.app';
 
 let accessToken: string | null = null;
 

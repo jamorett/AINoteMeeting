@@ -102,7 +102,7 @@ async function start() {
   const dbOk = await testConnection();
   if (!dbOk) {
     logger.warn('⚠️  Starting without database connection — some features will fail');
-  } else {
+  } else if (config.NODE_ENV !== 'production') {
     try {
       logger.info('🔄 Running database migrations...');
       await migrate(db, { migrationsFolder: './drizzle' });
@@ -110,6 +110,8 @@ async function start() {
     } catch (e) {
       logger.error({ err: e }, '❌ Failed to run database migrations');
     }
+  } else {
+    logger.info('✅ Database connected (skipping migrations in production)');
   }
 
   app.listen(config.PORT, '0.0.0.0', () => {

@@ -112,19 +112,21 @@ async function start() {
     }
   }
 
-  // Discover available AI models and warm up embeddings on startup
-  const [sttModel, llmModel] = await Promise.all([
-    getSTTModel().catch(() => 'discovery-failed'),
-    getLLMModel().catch(() => 'discovery-failed'),
-    initEmbeddings().catch((e) => logger.warn({ err: e }, 'Embeddings warm-up failed')),
-  ]);
-
   app.listen(config.PORT, '0.0.0.0', () => {
     logger.info(`🚀 Meeting Intelligence API running on port ${config.PORT}`);
     logger.info(`📊 Environment: ${config.NODE_ENV}`);
     logger.info(`🗄️  Database: ${dbOk ? 'Connected' : 'Not connected'}`);
-    logger.info(`🤖 STT Model: ${sttModel}`);
-    logger.info(`🧠 LLM Model: ${llmModel}`);
+    
+    // Discover available AI models and warm up embeddings in the background AFTER binding to the port
+    // This prevents cloud hosts from killing the container for starting too slowly.
+    Promise.all([
+      getSTTModel().catch(() => 'discovery-failed'),
+      getLLMModel().catch(() => 'discovery-failed'),
+      initEmbeddings().catch((e) => logger.warn({ err: e }, 'Embeddings warm-up failed')),
+    ]).then(([sttModel, llmModel]) => {
+      logger.info(`🤖 STT Model: ${sttModel}`);
+      logger.info(`🧠 LLM Model: ${llmModel}`);
+    });
   });
 }
 

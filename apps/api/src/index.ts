@@ -23,6 +23,8 @@ import { chatRoutes } from './features/chat/routes.js';
 import { searchRoutes } from './features/search/routes.js';
 import { exportRoutes } from './features/export/routes.js';
 import { auditRoutes } from './features/audit/routes.js';
+import { billingRoutes } from './features/billing/routes.js';
+import { shareRoutes } from './features/share/routes.js';
 
 const app = express();
 
@@ -77,10 +79,12 @@ app.use('/meetings', audioRoutes); // /meetings/:id/audio
 app.use('/meetings', pipelineLimiter, transcriptionRoutes); // /meetings/:id/transcribe
 app.use('/meetings', pipelineLimiter, extractionRoutes); // /meetings/:id/extract
 app.use('/meetings', exportRoutes); // /meetings/:id/export/coda
+app.use('/s', shareRoutes); // /s/:shareToken
 app.use('/folders', folderRoutes);
 app.use('/', chatLimiter, chatRoutes); // /chat and /meetings/:id/chat
 app.use('/search', searchRoutes);
 app.use('/audit', auditRoutes);
+app.use('/billing', billingRoutes);
 
 // ---- 404 handler ----
 app.use((_req, res) => {

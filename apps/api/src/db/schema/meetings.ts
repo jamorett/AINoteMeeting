@@ -62,6 +62,7 @@ export const meetings = pgTable(
     transcriptStatus: transcriptStatusEnum('transcript_status').notNull().default('pending'),
     notesStatus: notesStatusEnum('notes_status').notNull().default('pending'),
     chatEnabled: boolean('chat_enabled').notNull().default(true),
+    shareToken: varchar('share_token', { length: 128 }).unique(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

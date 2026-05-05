@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { validate, asyncHandler } from '../../core/middleware.js';
 import { requireAuth } from '../auth/middleware.js';
 import * as chatService from './service.js';
+import { db } from '../../db/connection.js';
+import { organizations } from '../../db/schema/index.js';
+import { eq } from 'drizzle-orm';
 
 const router = Router();
 
@@ -47,6 +50,18 @@ router.post(
   requireAuth,
   validate(chatSchema),
   asyncHandler(async (req, res) => {
+    /* 
+    const [org] = await db.select({ planTier: organizations.planTier })
+      .from(organizations)
+      .where(eq(organizations.id, req.auth!.orgId))
+      .limit(1);
+
+    if (org?.planTier === 'free') {
+      res.status(402).json({ error: 'Payment Required. Upgrade to Pro to unlock Organizational Brain (Org-Wide Chat).' });
+      return;
+    }
+    */
+
     const result = await chatService.chat({
       orgId: req.auth!.orgId,
       userId: req.auth!.userId,
@@ -74,6 +89,16 @@ router.get(
   asyncHandler(async (req, res) => {
     const result = await chatService.getThread(String(req.params.threadId), req.auth!.orgId);
     res.json({ success: true, data: result });
+  }),
+);
+
+// GET /chat-examples — Get dynamic example questions
+router.get(
+  '/chat-examples',
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const examples = await chatService.getDynamicExamples(req.auth!.orgId);
+    res.json({ success: true, data: examples });
   }),
 );
 

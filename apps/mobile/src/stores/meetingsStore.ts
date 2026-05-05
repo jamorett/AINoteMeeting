@@ -24,6 +24,7 @@ interface Meeting {
 
 interface MeetingDetail extends Meeting {
   participants: any[];
+  audio: any[];
   transcript: any;
   segments: any[];
   speakers: any[];
@@ -60,6 +61,7 @@ interface MeetingsState {
   extractNotes: (id: string) => Promise<void>;
   processFullPipeline: (id: string) => Promise<void>;
   renameSpeaker: (meetingId: string, speakerId: string, newName: string) => Promise<void>;
+  updateMeetingTitle: (meetingId: string, title: string) => Promise<void>;
   clearError: () => void;
 }
 
@@ -271,6 +273,31 @@ export const useMeetingsStore = create<MeetingsState>()(
         } catch (err: any) {
           console.error('Failed to rename speaker', err);
           // Revert on failure by re-fetching
+          await get().fetchMeetingDetail(meetingId);
+          throw err;
+        }
+      },
+
+      updateMeetingTitle: async (meetingId: string, title: string) => {
+        // Optimistic update
+        set((state) => {
+          if (!state.currentMeeting || state.currentMeeting.id !== meetingId) return state;
+          return {
+            currentMeeting: {
+              ...state.currentMeeting,
+              title,
+            },
+          };
+        });
+
+        try {
+          await api(`/meetings/${meetingId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ title }),
+          });
+          get().fetchMeetings('', get().activeFolderId);
+        } catch (err: any) {
+          console.error('Failed to update title', err);
           await get().fetchMeetingDetail(meetingId);
           throw err;
         }

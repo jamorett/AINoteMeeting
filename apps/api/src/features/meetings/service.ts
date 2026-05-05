@@ -113,7 +113,10 @@ export async function getMeetingDetail(meetingId: string, orgId: string) {
   return {
     ...meeting,
     participants: participantsList,
-    audio: audioList,
+    audio: audioList.map(a => ({
+      ...a,
+      url: `${config.SUPABASE_URL}/storage/v1/object/public/${config.AUDIO_STORAGE_BUCKET}/${a.storageUri}`
+    })),
     transcript: transcriptList[0] || null,
     segments: segmentsList,
     speakers: speakersList,
@@ -321,8 +324,8 @@ async function rebuildMeetingChunks(meetingId: string, orgId: string) {
     return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
   };
 
-  const windowSize = 4;
-  const stepSize = 2;
+  const windowSize = 15;
+  const stepSize = 7;
   const newChunks: any[] = [];
 
   for (let i = 0; i < segmentsList.length; i += stepSize) {

@@ -5,6 +5,7 @@ import { eq, and } from 'drizzle-orm';
 import { db } from '../../db/connection.js';
 import { meetings } from '../../db/schema/meetings.js';
 import { transcripts, transcriptSegments, meetingNotes, decisions, actionItems, riskItems, topics, entityMentions, speakers } from '../../db/schema/intelligence.js';
+import { users } from '../../db/schema/core.js';
 import { knowledgeChunks } from '../../db/schema/knowledge.js';
 import { aiJobs } from '../../db/schema/operations.js';
 import { config } from '../../config/env.js';
@@ -17,11 +18,12 @@ const EXTRACTION_PROMPT = `You are a meeting intelligence assistant. Analyze the
 
 Return a JSON object with EXACTLY these fields:
 {
+  "suggestedTitle": "A short, descriptive 3-5 word title for this meeting (e.g. 'Weekly Sync', 'Product Planning')",
   "summary": "A 3-5 sentence summary of the meeting",
   "executiveSummary": "A 1-2 sentence executive summary",
   "detailedNotes": "A comprehensive, polished chronological or thematic breakdown of the entire conversation. Correct any transcription errors based on context to ensure the notes make perfect sense. Use Markdown formatting (e.g., bullet points, bold text, and paragraphs with \\n\\n) to make it highly readable.",
   "speakers": [
-    {"label": "Speaker 1", "displayName": "Name or null", "role": "Speaker Role or null", "contributionSummary": "A brief summary of what they contributed"}
+    {"label": "Speaker 1", "displayName": "Name or null", "role": "Speaker Role or null", "confidence": 0.8, "contributionSummary": "A brief summary of what they contributed"}
   ],
   "keyTakeaways": ["takeaway 1", "takeaway 2", ...],
   "decisions": [
@@ -46,6 +48,7 @@ CRITICAL INSTRUCTIONS:
 2. TENSE & VOICE: Use an active, direct voice. If the transcript appears to be a solo recording or a personal voice memo, use first-person or second-person instead of third-person reported speech (e.g. avoid "The speaker mentioned...").
 3. SPEAKERS: You are provided with a diarized transcript (e.g., "Speaker 1: text"). Use the conversational context to infer the real names, roles, or titles of these speakers and return them in the "speakers" array mapping to their labels. If it is clearly a single person recording a voice memo, ensure there is only ONE speaker in the array.
 4. CONTEXTUAL CORRECTION: Transcripts often contain phonetic mistakes, misheard words, or disjointed sentences. Do not blindly copy the literal transcript. Use your intelligence to infer the intended meaning, correct any erroneous words based on context, and output a logical, fluent, and highly accurate narrative.
+5. NO GHOST SPEAKERS: Do NOT invent or hallucinate new speakers. ONLY assign names and roles to the exact speaker labels provided in the TRANSCRIPT text.
 
 Be thorough but concise. If a field cannot be determined, use null or empty arrays.
 If the transcript is in Spanish, provide summaries in Spanish but keep JSON keys in English.
@@ -108,10 +111,13 @@ export async function extractNotes(meetingId: string, orgId: string) {
     }
 
     // Detect single-speaker recordings for better prompt tuning
+    const [creator] = await db.select({ fullName: users.fullName }).from(users).where(eq(users.id, meeting.createdByUserId)).limit(1);
+    const creatorName = creator?.fullName || 'the meeting creator';
+    
     const isSingleSpeaker = speakersList.length <= 1;
     const speakerPrefix = isSingleSpeaker
-      ? '\nIMPORTANT: This is a solo voice memo recorded by ONE person. Write all notes in first-person perspective (e.g., "I discussed...", "My plan is..."). Do NOT use third-person phrasing like "The speaker mentioned..." or "Speaker 1 discussed...". The speakers array should contain exactly ONE entry.\n'
-      : `\nThis meeting has ${speakersList.length} speakers. Identify each speaker by their conversational context and assign them names/roles when possible.\n`;
+      ? `\nIMPORTANT: This is a solo voice memo recorded by ONE person. Write all notes in first-person perspective using the creator's name (e.g., "I (${creatorName}) discussed...", "My plan is..."). Do NOT use third-person phrasing like "The speaker mentioned...". The speakers array should contain exactly ONE entry.\n`
+      : `\nThis meeting has ${speakersList.length} speakers. Identify each speaker by their conversational context and assign them names/roles when possible. NEVER invent new speakers.\n`;
 
     const maxChars = 20000;
     const textChunks: string[] = [];
@@ -131,6 +137,7 @@ export async function extractNotes(meetingId: string, orgId: string) {
     }
 
     const mergedExtracted: any = {
+      suggestedTitle: '',
       summary: '',
       executiveSummary: '',
       detailedNotes: '',
@@ -168,6 +175,7 @@ export async function extractNotes(meetingId: string, orgId: string) {
       
       try {
         const parsed = JSON.parse(result.text || '{}');
+        if (parsed.suggestedTitle && !mergedExtracted.suggestedTitle) mergedExtracted.suggestedTitle = parsed.suggestedTitle;
         if (parsed.summary) mergedExtracted.summary += parsed.summary + '\n';
         if (parsed.executiveSummary) mergedExtracted.executiveSummary += parsed.executiveSummary + '\n';
         if (parsed.detailedNotes) mergedExtracted.detailedNotes += parsed.detailedNotes + '\n\n';
@@ -228,23 +236,9 @@ export async function extractNotes(meetingId: string, orgId: string) {
             displayName: s.displayName || s.label,
             role: s.role,
             contributionSummary: s.contributionSummary,
+            identityConfidence: typeof s.confidence === 'number' ? s.confidence : 0.8,
             isKnownPerson: !!s.displayName,
           }).where(eq(speakers.id, existing.id));
-        }
-        
-        // If the LLM extracted more speakers than transcription found, insert the rest
-        if (extracted.speakers.length > existingSpeakers.length) {
-          await db.insert(speakers).values(
-            extracted.speakers.slice(existingSpeakers.length).map((s: any, index: number) => ({
-              meetingId,
-              label: s.label || `Speaker ${existingSpeakers.length + index + 1}`,
-              displayName: s.displayName || s.label,
-              role: s.role,
-              contributionSummary: s.contributionSummary,
-              isKnownPerson: !!s.displayName,
-              identityConfidence: 0.8,
-            }))
-          );
         }
       } else {
         await db.insert(speakers).values(
@@ -255,7 +249,7 @@ export async function extractNotes(meetingId: string, orgId: string) {
             role: s.role,
             contributionSummary: s.contributionSummary,
             isKnownPerson: !!s.displayName,
-            identityConfidence: 0.8,
+            identityConfidence: typeof s.confidence === 'number' ? s.confidence : 0.8,
           }))
         );
       }
@@ -337,8 +331,8 @@ export async function extractNotes(meetingId: string, orgId: string) {
         return d.toLocaleTimeString('en-US', { hour: '2-digit', minute:'2-digit', hour12: true });
       };
 
-      const windowSize = 4;
-      const stepSize = 2;
+      const windowSize = 15;
+      const stepSize = 7;
 
       for (let i = 0; i < segmentsList.length; i += stepSize) {
         const chunkSegments = segmentsList.slice(i, i + windowSize);
@@ -415,10 +409,15 @@ export async function extractNotes(meetingId: string, orgId: string) {
       await db.insert(knowledgeChunks).values(dbChunks);
     }
 
-    // Update statuses
+    // Update statuses and optionally the title
+    let newTitle = meeting.title;
+    if (extracted.suggestedTitle && (meeting.title.startsWith('Meeting — ') || meeting.title === 'Uploaded Meeting')) {
+      newTitle = extracted.suggestedTitle;
+    }
+
     await db
       .update(meetings)
-      .set({ notesStatus: 'completed', updatedAt: new Date() })
+      .set({ notesStatus: 'completed', title: newTitle, updatedAt: new Date() })
       .where(eq(meetings.id, meetingId));
 
     await db

@@ -3,6 +3,7 @@
 // ======================================
 import * as SecureStore from 'expo-secure-store';
 import Constants from 'expo-constants';
+import { router } from 'expo-router';
 
 // Dynamically detect the dev server IP from Expo's host URI
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || '192.168.100.19';
@@ -89,6 +90,10 @@ export async function api<T = any>(
   }
 
   if (!res.ok) {
+    if (res.status === 402) {
+      router.push('/paywall');
+      throw new Error('Payment Required');
+    }
     throw new Error(json.error || `Request failed with status ${res.status}`);
   }
 

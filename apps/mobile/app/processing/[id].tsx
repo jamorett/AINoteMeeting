@@ -90,33 +90,55 @@ export default function ProcessingScreen() {
 
   const pollStatus = async () => {
     let attempts = 0;
+    let lastError = '';
     while (attempts < 120) { // ~6 minutes max polling
       await new Promise(r => setTimeout(r, 3000));
       
-      const store = useMeetingsStore.getState();
-      await store.fetchMeetingDetail(id as string);
-      const meeting = useMeetingsStore.getState().currentMeeting;
-      
-      if (!meeting) continue;
+      try {
+        const store = useMeetingsStore.getState();
+        await store.fetchMeetingDetail(id as string);
+        const meeting = useMeetingsStore.getState().currentMeeting;
+        
+        if (!meeting) {
+          attempts++;
+          continue;
+        }
 
-      if (meeting.transcriptStatus === 'failed' || meeting.notesStatus === 'failed') {
-        throw new Error('Processing failed on server. Please try recording again.');
-      }
+        if (meeting.transcriptStatus === 'failed') {
+          throw new Error('Transcription failed on server. The audio may be corrupted or in an unsupported format. Try recording again.');
+        }
+        if (meeting.notesStatus === 'failed') {
+          throw new Error('Note extraction failed on server. The transcription was saved — try extracting again from the meeting detail screen.');
+        }
 
-      if (meeting.transcriptStatus === 'completed' && meeting.notesStatus !== 'completed' && meeting.notesStatus !== 'processing') {
-        setCurrentStep(2);
-        progressWidth.value = withTiming(75, { duration: 800 });
-        // Kick off extraction
-        await withTimeout(store.extractNotes(id as string), 120000, 'Extraction');
-      }
+        if (meeting.transcriptStatus === 'completed' && meeting.notesStatus !== 'completed' && meeting.notesStatus !== 'processing') {
+          setCurrentStep(2);
+          progressWidth.value = withTiming(75, { duration: 800 });
+          // Kick off extraction
+          try {
+            await withTimeout(store.extractNotes(id as string), 120000, 'Extraction');
+          } catch (extractErr: any) {
+            // If extraction fails, don't crash — the transcription is saved
+            console.warn('Extraction failed, will retry on next poll:', extractErr.message);
+          }
+        }
 
-      if (meeting.notesStatus === 'completed') {
-        return; // done!
+        if (meeting.notesStatus === 'completed') {
+          return; // done!
+        }
+      } catch (pollErr: any) {
+        // If it's a definitive failure, throw immediately
+        if (pollErr.message?.includes('failed on server')) {
+          throw pollErr;
+        }
+        // Otherwise it's a transient network error — keep polling
+        lastError = pollErr.message || 'Network error';
+        console.warn('Poll error (retrying):', lastError);
       }
       
       attempts++;
     }
-    throw new Error('Processing timed out. Your recording was saved — try again later.');
+    throw new Error(`Processing timed out after ${Math.floor(attempts * 3 / 60)} minutes. ${lastError ? `Last error: ${lastError}. ` : ''}Your recording was saved — check the meeting list.`);
   };
 
   const runPipeline = async () => {
@@ -149,11 +171,24 @@ export default function ProcessingScreen() {
       if (!meeting || meeting.transcriptStatus === 'pending') {
         setCurrentStep(1);
         progressWidth.value = withTiming(50, { duration: 800 });
-        await withTimeout(
-          useMeetingsStore.getState().transcribeMeeting(id),
-          120000,
-          'Transcription'
-        );
+        try {
+          await withTimeout(
+            useMeetingsStore.getState().transcribeMeeting(id),
+            120000,
+            'Transcription'
+          );
+        } catch (transcribeErr: any) {
+          // Check if it's a server connectivity issue vs actual transcription failure
+          const msg = transcribeErr.message || '';
+          if (msg.includes('timed out')) {
+            // Transcription request timed out — it may still be processing server-side, poll for status
+            console.warn('Transcription request timed out, will poll for status...');
+          } else if (msg.includes('Network') || msg.includes('fetch') || msg.includes('ECONNREFUSED') || msg.includes('500') || msg.includes('502') || msg.includes('503')) {
+            throw new Error(`Cannot reach the server. Please check your internet connection and make sure the API server is running. (${msg})`);
+          } else {
+            throw transcribeErr;
+          }
+        }
       } else {
         setCurrentStep(1);
         progressWidth.value = withTiming(50, { duration: 400 });

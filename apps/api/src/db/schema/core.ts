@@ -19,6 +19,7 @@ export const orgRoleEnum = pgEnum('org_role', ['owner', 'admin', 'member', 'view
 export const languageHintEnum = pgEnum('language_hint', ['en', 'es', 'mixed']);
 export const processingModeEnum = pgEnum('processing_mode', ['cloud', 'local', 'hybrid']);
 export const deviceTypeEnum = pgEnum('device_type', ['phone', 'tablet', 'recorder', 'desktop']);
+export const planTierEnum = pgEnum('plan_tier', ['free', 'pro']);
 
 // ---- Organizations ----
 export const organizations = pgTable('organizations', {
@@ -32,6 +33,8 @@ export const organizations = pgTable('organizations', {
   retentionDaysRawAudio: integer('retention_days_raw_audio').notNull().default(90),
   retentionDaysTranscript: integer('retention_days_transcript').notNull().default(365),
   retentionDaysSummary: integer('retention_days_summary').notNull().default(365),
+  planTier: planTierEnum('plan_tier').notNull().default('free'),
+  revenuecatAppUserId: varchar('revenuecat_app_user_id', { length: 255 }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

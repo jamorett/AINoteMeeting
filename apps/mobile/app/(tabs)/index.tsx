@@ -198,14 +198,26 @@ export default function HomeScreen() {
     }
   };
 
-  const handleStartMeeting = () => {
+  const handleStartMeeting = async () => {
     if (netInfo.isConnected === false) {
       Alert.alert('Offline Mode', 'You must be connected to the internet to record or process new meetings.');
       return;
     }
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    // Auto-assign the active folder to the new meeting
-    router.push(activeFolderId ? `/new-meeting?folderId=${activeFolderId}` : '/new-meeting');
+    
+    const state = useMeetingsStore.getState();
+    try {
+      const meetingId = await state.createMeeting({
+        title: `Meeting — ${new Date().toLocaleDateString()}`,
+        channel: 'in_person',
+        languageHint: 'mixed',
+        folderId: state.activeFolderId || undefined,
+      });
+      await state.startMeeting(meetingId);
+      router.push(`/recording/${meetingId}`);
+    } catch (err) {
+      Alert.alert('Error', 'Failed to start meeting. Please try again.');
+    }
   };
 
   return (

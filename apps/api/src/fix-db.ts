@@ -2,8 +2,19 @@ import { db } from './db/connection.js';
 import { sql } from 'drizzle-orm';
 
 async function fix() {
-  console.log('Applying folder schema manually...');
+  console.log('Applying manual schema fixes...');
   try {
+    try {
+      await db.execute(sql`CREATE TYPE "public"."plan_tier" AS ENUM('free', 'pro');`);
+      await db.execute(sql`ALTER TABLE "organizations" ADD COLUMN "plan_tier" "plan_tier" DEFAULT 'free' NOT NULL;`);
+      await db.execute(sql`ALTER TABLE "organizations" ADD COLUMN "revenuecat_app_user_id" varchar(255);`);
+      await db.execute(sql`ALTER TABLE "meetings" ADD COLUMN "share_token" varchar(128);`);
+      await db.execute(sql`ALTER TABLE "meetings" ADD CONSTRAINT "meetings_share_token_unique" UNIQUE("share_token");`);
+      console.log('Added missing columns successfully.');
+    } catch (e) {
+      console.log('Columns already exist or error:', e.message);
+    }
+    console.log('Truncated meetings table.');
     await db.execute(sql`
       CREATE TABLE IF NOT EXISTS "folders" (
         "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,

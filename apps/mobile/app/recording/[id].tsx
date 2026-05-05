@@ -18,9 +18,10 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useAudioRecorder, requestRecordingPermissionsAsync, setAudioModeAsync, RecordingPresets } from 'expo-audio';
+import { useAudioRecorder, requestRecordingPermissionsAsync, setAudioModeAsync } from 'expo-audio';
 import { useMeetingsStore } from '../../src/stores/meetingsStore';
 import { colors, spacing, typography, borderRadius, shadows } from '../../src/theme';
+import { MAX_FIDELITY_RECORDING_OPTIONS } from '../../src/utils/audioConfig';
 
 function formatTime(ms: number) {
   const totalSec = Math.floor(ms / 1000);
@@ -108,7 +109,7 @@ export default function RecordingScreen() {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [isRecording, setIsRecording] = useState(true);
   
-  const recordingOptions = React.useMemo(() => RecordingPresets.HIGH_QUALITY, []);
+  const recordingOptions = React.useMemo(() => MAX_FIDELITY_RECORDING_OPTIONS, []);
   const audioRecorder = useAudioRecorder(recordingOptions);
   const [isStopping, setIsStopping] = useState(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -160,6 +161,8 @@ export default function RecordingScreen() {
       await setAudioModeAsync({
         allowsRecording: true,
         playsInSilentMode: true,
+        interruptionMode: 'doNotMix',
+        shouldPlayInBackground: true,
       });
 
       await audioRecorder.prepareToRecordAsync();

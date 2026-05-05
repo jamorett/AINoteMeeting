@@ -15,6 +15,13 @@
       "when": 1777580625047,
       "tag": "0001_foamy_mephisto",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1777693292461,
+      "tag": "0002_futuristic_patriot",
+      "breakpoints": true
     }
   ]
 }

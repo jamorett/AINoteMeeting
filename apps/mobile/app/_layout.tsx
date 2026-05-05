@@ -8,6 +8,8 @@ import { View, ActivityIndicator, StyleSheet, Text, Pressable } from 'react-nati
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useAuthStore } from '../src/stores/authStore';
 import { colors, spacing, typography } from '../src/theme';
+import Purchases from 'react-native-purchases';
+import { Platform } from 'react-native';
 
 import { Ionicons } from '@expo/vector-icons';
 
@@ -52,6 +54,14 @@ export default function RootLayout() {
 
   useEffect(() => {
     initialize();
+
+    // Initialize RevenueCat
+    if (Platform.OS === 'ios') {
+      Purchases.configure({ apiKey: 'test_rsXqHTpuzQCWMxOrydHqLdbEKrK' });
+    } else if (Platform.OS === 'android') {
+      // You will need a separate key for Google Play
+      // Purchases.configure({ apiKey: 'public_google_api_key_here' });
+    }
   }, []);
 
   useEffect(() => {

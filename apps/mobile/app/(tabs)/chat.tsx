@@ -1,5 +1,5 @@
 // ======================================
-// Chat Tab — Ask questions across meetings
+// Chat Tab — Patrick AI Agent
 // ======================================
 import React, { useState, useRef, useEffect } from 'react';
 import {
@@ -37,7 +37,8 @@ interface Message {
   role: 'user' | 'assistant';
   content: string;
   confidence?: number;
-  sources?: Array<{ meetingId: string; meetingTitle: string; meetingDate: string }>;
+  sources?: Array<{ meetingId: string; meetingTitle: string; meetingDate: string; sourceStartMs?: number }>;
+  suggestions?: string[];
 }
 
 // Animated typing dot
@@ -62,7 +63,27 @@ function TypingDot({ delay }: { delay: number }) {
   return <Animated.View style={[styles.typingDot, style, { marginLeft: delay > 0 ? 4 : 0 }]} />;
 }
 
-const EXAMPLE_QUESTIONS = [
+// Phased typing indicator inside a bubble
+function ThinkingBubble({ elapsed }: { elapsed: number }) {
+  const phase = elapsed < 2000 ? 'Searching your meetings...' : elapsed < 5000 ? 'Analyzing context...' : 'Composing answer...';
+  const icon = elapsed < 2000 ? 'search-outline' : elapsed < 5000 ? 'analytics-outline' : 'create-outline';
+  
+  return (
+    <View style={[styles.messageBubble, styles.assistantBubble, { paddingVertical: spacing.md }]}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
+        <Ionicons name={icon as any} size={14} color={colors.textTertiary} />
+        <Text style={[typography.caption, { color: colors.textTertiary, fontStyle: 'italic' }]}>{phase}</Text>
+        <View style={{ flexDirection: 'row', marginLeft: spacing.xs }}>
+          <TypingDot delay={0} />
+          <TypingDot delay={1} />
+          <TypingDot delay={2} />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+const FALLBACK_QUESTIONS = [
   "What action items came out of the last meeting?",
   "What decisions were made recently?",
   "Summarize my most recent meeting",
@@ -78,7 +99,41 @@ export default function ChatScreen() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [isHistoryVisible, setIsHistoryVisible] = useState(false);
   const [historyThreads, setHistoryThreads] = useState<any[]>([]);
+  const [exampleQuestions, setExampleQuestions] = useState<string[]>(FALLBACK_QUESTIONS);
+  const [thinkingElapsed, setThinkingElapsed] = useState(0);
   const flatListRef = useRef<FlatList>(null);
+  const thinkingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Fetch dynamic examples on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const res = await api('/chat-examples');
+        if (res.data && res.data.length > 0) {
+          setExampleQuestions(res.data);
+        }
+      } catch { /* fallback to static */ }
+    })();
+  }, []);
+
+  // Manage thinking timer
+  useEffect(() => {
+    if (isLoading) {
+      setThinkingElapsed(0);
+      thinkingTimer.current = setInterval(() => {
+        setThinkingElapsed(prev => prev + 500);
+      }, 500);
+    } else {
+      if (thinkingTimer.current) {
+        clearInterval(thinkingTimer.current);
+        thinkingTimer.current = null;
+      }
+      setThinkingElapsed(0);
+    }
+    return () => {
+      if (thinkingTimer.current) clearInterval(thinkingTimer.current);
+    };
+  }, [isLoading]);
 
   const handleSend = async (overrideMessage?: string) => {
     const messageText = overrideMessage || input.trim();
@@ -113,6 +168,7 @@ export default function ChatScreen() {
         content: res.data.answer.answerText,
         confidence: res.data.answer.confidence,
         sources: res.data.sources,
+        suggestions: res.data.suggestions,
       };
 
       setMessages((prev) => [...prev, assistantMessage]);
@@ -156,7 +212,7 @@ export default function ChatScreen() {
 
   const getConfidenceInfo = (confidence?: number) => {
     if (!confidence || confidence >= 0.7) return { label: 'High confidence', color: colors.success, icon: 'shield-checkmark-outline' as const };
-    if (confidence >= 0.3) return { label: 'Moderate confidence', color: colors.warning || '#F59E0B', icon: 'alert-circle-outline' as const };
+    if (confidence >= 0.4) return { label: 'Moderate confidence', color: colors.warning || '#F59E0B', icon: 'alert-circle-outline' as const };
     return { label: 'Low confidence', color: colors.error, icon: 'help-circle-outline' as const };
   };
 
@@ -220,6 +276,30 @@ export default function ChatScreen() {
           ))}
         </View>
       )}
+
+      {/* Suggestion chips */}
+      {item.suggestions && item.suggestions.length > 0 && (
+        <View style={styles.suggestionsContainer}>
+          {item.suggestions.map((s, i) => (
+            <Pressable
+              key={i}
+              onPress={() => {
+                Haptics.selectionAsync();
+                handleSend(s);
+              }}
+              style={({ pressed }) => [
+                styles.suggestionChip,
+                pressed && { opacity: 0.7, transform: [{ scale: 0.98 }] },
+              ]}
+            >
+              <Ionicons name="arrow-forward-circle-outline" size={14} color={colors.primary} />
+              <Text style={[typography.small, { color: colors.primary, marginLeft: spacing.xs, flex: 1 }]} numberOfLines={2}>
+                {s}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
     </Animated.View>
   );
 
@@ -233,9 +313,9 @@ export default function ChatScreen() {
       <View style={styles.header}>
         <View style={styles.headerRow}>
           <View>
-            <Text style={[typography.hero, { color: colors.textPrimary }]}>Ask</Text>
+            <Text style={[typography.hero, { color: colors.textPrimary }]}>Patrick</Text>
             <Text style={[typography.caption, { color: colors.textSecondary, marginTop: spacing.xs }]}>
-              Ask questions about your meetings
+              Your meeting intelligence agent
             </Text>
           </View>
           <View style={{ flexDirection: 'row', gap: spacing.sm }}>
@@ -316,16 +396,19 @@ export default function ChatScreen() {
         <View style={styles.emptyState}>
           <Animated.View entering={FadeIn.delay(200).duration(600)}>
             <View style={styles.emptyIcon}>
-              <Ionicons name="chatbubble-ellipses-outline" size={40} color={colors.accent} />
+              <Text style={{ fontSize: 36 }}>🤖</Text>
             </View>
           </Animated.View>
-          <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.xl }]}>
-            Ask anything about your past meetings
+          <Text style={[typography.h3, { color: colors.textPrimary, textAlign: 'center', marginTop: spacing.xl }]}>
+            Hey, I'm Patrick
+          </Text>
+          <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.sm }]}>
+            Ask me anything about your meetings
           </Text>
 
           {/* Example questions */}
           <View style={styles.examplesContainer}>
-            {EXAMPLE_QUESTIONS.map((q, i) => (
+            {exampleQuestions.map((q, i) => (
               <Animated.View key={i} entering={FadeInDown.delay(300 + i * 100).duration(400)}>
                 <Pressable
                   onPress={() => handleExampleTap(q)}
@@ -353,16 +436,8 @@ export default function ChatScreen() {
           contentContainerStyle={styles.messageList}
           showsVerticalScrollIndicator={false}
           onContentSizeChange={() => flatListRef.current?.scrollToEnd()}
+          ListFooterComponent={isLoading ? <ThinkingBubble elapsed={thinkingElapsed} /> : null}
         />
-      )}
-
-      {/* Animated typing indicator */}
-      {isLoading && (
-        <View style={styles.typingContainer}>
-          <TypingDot delay={0} />
-          <TypingDot delay={1} />
-          <TypingDot delay={2} />
-        </View>
       )}
 
       {/* Input */}
@@ -371,7 +446,7 @@ export default function ChatScreen() {
           style={styles.input}
           value={input}
           onChangeText={setInput}
-          placeholder="Ask about your meetings..."
+          placeholder="Ask Patrick..."
           placeholderTextColor={colors.textTertiary}
           multiline
           maxLength={2000}
@@ -482,11 +557,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.md,
   },
-  typingContainer: {
+  suggestionsContainer: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.borderLight,
+    gap: spacing.xs,
+  },
+  suggestionChip: {
     flexDirection: 'row',
-    paddingHorizontal: spacing['2xl'],
-    paddingBottom: spacing.sm,
-    gap: 4,
+    alignItems: 'center',
+    backgroundColor: colors.primary + '08',
+    borderWidth: 1,
+    borderColor: colors.primary + '15',
+    borderRadius: borderRadius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
   typingDot: {
     width: 8,

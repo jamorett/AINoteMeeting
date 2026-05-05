@@ -1,7 +1,7 @@
 // ======================================
 // Meeting Detail Screen — Structured notes, transcript, chat
 // ======================================
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,6 +16,7 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  FlatList,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,6 +29,7 @@ import { useMeetingsStore } from '../../src/stores/meetingsStore';
 import { api } from '../../src/services/api';
 import { colors, spacing, typography, borderRadius, shadows } from '../../src/theme';
 import Markdown from 'react-native-markdown-display';
+import { useAudioPlayer } from 'expo-audio';
 
 type Tab = 'overview' | 'transcript';
 
@@ -62,15 +64,24 @@ export default function MeetingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { currentMeeting, fetchMeetingDetail, isLoading, folders, moveMeetingToFolder, renameSpeaker } = useMeetingsStore();
+  const { currentMeeting, fetchMeetingDetail, isLoading, folders, moveMeetingToFolder, renameSpeaker, updateMeetingTitle } = useMeetingsStore();
   const [activeTab, setActiveTab] = useState<Tab>('overview');
   const [exporting, setExporting] = useState(false);
   const [renameModalVisible, setRenameModalVisible] = useState(false);
   const [renamingSpeaker, setRenamingSpeaker] = useState<{ id: string; name: string } | null>(null);
   const [renameInput, setRenameInput] = useState('');
   const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
+  const [renameTitleModalVisible, setRenameTitleModalVisible] = useState(false);
+  const [renameTitleInput, setRenameTitleInput] = useState('');
 
-  // Build speaker color map based on stable order
+  // Meeting-scoped Patrick chat
+  const [chatVisible, setChatVisible] = useState(false);
+  const [chatMessages, setChatMessages] = useState<Array<{ id: string; role: string; content: string; suggestions?: string[] }>>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatThreadId, setChatThreadId] = useState<string | null>(null);
+  const chatListRef = useRef<FlatList>(null);
+
   const speakerColorMap = useMemo(() => {
     const map = new Map<string, string>();
     currentMeeting?.speakers?.forEach((s: any, i: number) => {
@@ -78,6 +89,39 @@ export default function MeetingDetailScreen() {
     });
     return map;
   }, [currentMeeting?.speakers]);
+
+  // Audio player setup
+  const audioUrl = currentMeeting?.audio?.[0]?.url;
+  const player = useAudioPlayer(audioUrl || null);
+
+  const handlePlaySnippet = (speakerId: string) => {
+    if (!player) return;
+    const firstSegment = currentMeeting?.segments?.find((seg: any) => seg.speakerId === speakerId);
+    if (firstSegment) {
+      player.seekTo(firstSegment.startMs);
+      player.play();
+    }
+  };
+
+  const handleSeekAndPlay = (startMs: number) => {
+    if (!player) return;
+    player.seekTo(startMs);
+    player.play();
+  };
+
+  // Calculate total words to get contribution %
+  const totalWords = useMemo(() => {
+    return currentMeeting?.segments?.reduce((acc: number, seg: any) => acc + (seg.text?.split(/\\s+/).length || 0), 0) || 1;
+  }, [currentMeeting?.segments]);
+
+  const speakerContribution = useMemo(() => {
+    const map = new Map<string, number>();
+    currentMeeting?.segments?.forEach((seg: any) => {
+      const words = seg.text?.split(/\\s+/).length || 0;
+      map.set(seg.speakerId, (map.get(seg.speakerId) || 0) + words);
+    });
+    return map;
+  }, [currentMeeting?.segments]);
 
   useEffect(() => {
     if (id) fetchMeetingDetail(id);
@@ -118,33 +162,18 @@ export default function MeetingDetailScreen() {
   };
 
   const handleNativeShare = async () => {
-    if (!currentMeeting) return;
+    if (!currentMeeting || !id) return;
     
-    let shareText = `Meeting: ${currentMeeting.title}\n\n`;
-    
-    if (currentMeeting.notes?.executiveSummary) {
-      shareText += `Summary:\n${currentMeeting.notes.executiveSummary}\n\n`;
-    }
-    
-    if (currentMeeting.actionItems?.length > 0) {
-      shareText += `Action Items:\n`;
-      currentMeeting.actionItems.forEach((a: any) => {
-        shareText += `- [ ] ${a.text} (Owner: ${a.ownerName || 'Unassigned'})\n`;
-      });
-      shareText += '\n';
-    }
-
-    if (currentMeeting.decisions?.length > 0) {
-      shareText += `Decisions:\n`;
-      currentMeeting.decisions.forEach((d: any) => {
-        shareText += `- ${d.text}\n`;
-      });
-    }
-
     try {
+      const res = await api(`/meetings/${id}/share`, { method: 'POST' });
+      const shareUrl = `https://your-api.onrender.com/s/${res.shareToken}`;
+
+      let shareText = `Check out the notes and action items from our meeting: ${currentMeeting.title}\n\n${shareUrl}`;
+
       await Share.share({
         message: shareText,
         title: `Meeting Notes: ${currentMeeting.title}`,
+        url: shareUrl, // iOS only
       });
     } catch (error: any) {
       Alert.alert('Error sharing', error.message);
@@ -219,7 +248,25 @@ export default function MeetingDetailScreen() {
       {/* Meeting title + meta */}
       <View style={{ paddingHorizontal: spacing['2xl'], paddingTop: spacing.md }}>
         <Animated.View entering={FadeIn.duration(400)}>
-          <Text style={[typography.h1, { color: colors.textPrimary }]}>{m.title}</Text>
+          {currentMeeting.transcript?.engine === 'groq' && (
+            <View style={{ backgroundColor: colors.warning + '20', padding: spacing.sm, borderRadius: borderRadius.sm, marginBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.xs }}>
+              <Ionicons name="warning-outline" size={16} color={colors.warning} />
+              <Text style={[typography.small, { color: colors.warning, flex: 1 }]}>Speaker separation is limited (using fallback engine).</Text>
+            </View>
+          )}
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Text style={[typography.h1, { color: colors.textPrimary, flex: 1, marginRight: spacing.sm }]} numberOfLines={2}>{m.title}</Text>
+            <Pressable
+              onPress={() => {
+                Haptics.selectionAsync();
+                setRenameTitleInput(m.title);
+                setRenameTitleModalVisible(true);
+              }}
+              style={{ padding: spacing.sm }}
+            >
+              <Ionicons name="pencil-outline" size={20} color={colors.textTertiary} />
+            </Pressable>
+          </View>
           <View style={detailStyles.metaRow}>
             <Chip
               label={m.channel.replace('_', '-')}
@@ -245,6 +292,8 @@ export default function MeetingDetailScreen() {
             {m.speakers.map((s: any, i: number) => {
               const color = speakerColorMap.get(s.id) || colors.textTertiary;
               const initials = (s.displayName || s.label || '?').split(' ').map((w: string) => w[0]).join('').toUpperCase().slice(0, 2);
+              const contribution = speakerContribution.get(s.id) || 0;
+              const percentage = Math.round((contribution / totalWords) * 100);
               return (
                 <Pressable
                   key={s.id}
@@ -281,6 +330,7 @@ export default function MeetingDetailScreen() {
                       <Ionicons name="sparkles" size={10} color={colors.accent} />
                     )}
                   </View>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>{percentage}%</Text>
                 </Pressable>
               );
             })}
@@ -540,9 +590,11 @@ export default function MeetingDetailScreen() {
                               {formatTime(seg.startMs)}
                             </Text>
                           </View>
-                          <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24, marginTop: 2 }]}>
-                            {seg.text}
-                          </Text>
+                          <Pressable onPress={() => handleSeekAndPlay(seg.startMs)}>
+                            <Text style={[typography.body, { color: colors.textPrimary, lineHeight: 24, marginTop: 2 }]}>
+                              {seg.text}
+                            </Text>
+                          </Pressable>
                         </View>
                       </View>
                     );
@@ -586,7 +638,17 @@ export default function MeetingDetailScreen() {
             borderRadius: borderRadius.lg, padding: spacing['2xl'],
             ...shadows.lg,
           }}>
-            <Text style={[typography.h3, { color: colors.textPrimary, marginBottom: spacing.sm }]}>Rename Speaker</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={[typography.h3, { color: colors.textPrimary, marginBottom: spacing.md }]}>Rename Speaker</Text>
+                <Pressable
+                  onPress={() => {
+                    if (renamingSpeaker) handlePlaySnippet(renamingSpeaker.id);
+                  }}
+                  style={{ padding: spacing.sm, marginBottom: spacing.md }}
+                >
+                  <Ionicons name="play-circle" size={28} color={colors.primary} />
+                </Pressable>
+              </View>
             <Text style={[typography.body, { color: colors.textSecondary, marginBottom: spacing.lg }]}>
               Enter the correct name for this speaker
             </Text>
@@ -643,6 +705,272 @@ export default function MeetingDetailScreen() {
               </Pressable>
             </View>
           </Animated.View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Rename Title Modal */}
+      <Modal
+        visible={renameTitleModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setRenameTitleModalVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{
+            flex: 1, backgroundColor: 'rgba(0,0,0,0.5)',
+            justifyContent: 'center', alignItems: 'center',
+            padding: spacing['2xl'],
+          }}
+        >
+          <Animated.View entering={FadeIn.duration(200)} style={{
+            width: '100%', backgroundColor: colors.background,
+            borderRadius: borderRadius.lg, padding: spacing['2xl'],
+            ...shadows.lg,
+          }}>
+            <Text style={[typography.h3, { color: colors.textPrimary, marginBottom: spacing.sm }]}>Rename Meeting</Text>
+            <Text style={[typography.body, { color: colors.textSecondary, marginBottom: spacing.lg }]}>
+              Enter a new title for this meeting
+            </Text>
+            
+            <TextInput
+              style={{
+                backgroundColor: colors.surfaceElevated,
+                borderRadius: borderRadius.md,
+                paddingHorizontal: spacing.md,
+                height: 48,
+                borderWidth: 1,
+                borderColor: colors.borderLight,
+                ...typography.body,
+                color: colors.textPrimary,
+                marginBottom: spacing.xl,
+              }}
+              placeholder="Meeting Title"
+              placeholderTextColor={colors.textTertiary}
+              value={renameTitleInput}
+              onChangeText={setRenameTitleInput}
+              autoFocus
+              autoCapitalize="words"
+            />
+            
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: spacing.md }}>
+              <Pressable
+                onPress={() => {
+                  setRenameTitleModalVisible(false);
+                  setRenameTitleInput('');
+                }}
+                style={{ paddingHorizontal: spacing.xl, paddingVertical: spacing.md, borderRadius: borderRadius.md }}
+              >
+                <Text style={[typography.bodyMedium, { color: colors.textSecondary }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={async () => {
+                  if (renameTitleInput.trim() && id) {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                    try {
+                      await updateMeetingTitle(id, renameTitleInput.trim());
+                    } catch {}
+                    setRenameTitleModalVisible(false);
+                    setRenameTitleInput('');
+                  }
+                }}
+                style={{
+                  paddingHorizontal: spacing.xl, paddingVertical: spacing.md,
+                  borderRadius: borderRadius.md, backgroundColor: colors.primary,
+                }}
+              >
+                <Text style={[typography.bodyMedium, { color: colors.textOnPrimary }]}>Save</Text>
+              </Pressable>
+            </View>
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Ask Patrick FAB */}
+      {!chatVisible && (
+        <Pressable
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+            setChatVisible(true);
+          }}
+          style={({ pressed }) => [{
+            position: 'absolute',
+            bottom: insets.bottom + 20,
+            right: spacing['2xl'],
+            backgroundColor: colors.primary,
+            borderRadius: borderRadius.full,
+            paddingHorizontal: spacing.xl,
+            paddingVertical: spacing.md,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: spacing.sm,
+            ...shadows.lg,
+          }, pressed && { opacity: 0.8, transform: [{ scale: 0.95 }] }]}
+        >
+          <Ionicons name="sparkles" size={18} color={colors.textOnPrimary} />
+          <Text style={[typography.bodyMedium, { color: colors.textOnPrimary }]}>Ask Patrick</Text>
+        </Pressable>
+      )}
+
+      {/* Meeting-Scoped Chat Modal */}
+      <Modal
+        visible={chatVisible}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setChatVisible(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={{ flex: 1, backgroundColor: colors.background }}
+        >
+          {/* Chat Header */}
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: spacing['2xl'], borderBottomWidth: 1, borderBottomColor: colors.borderLight }}>
+            <View>
+              <Text style={[typography.h3, { color: colors.textPrimary }]}>Patrick</Text>
+              <Text style={[typography.small, { color: colors.textSecondary }]} numberOfLines={1}>
+                Asking about: {m?.title || 'this meeting'}
+              </Text>
+            </View>
+            <Pressable onPress={() => setChatVisible(false)}>
+              <Ionicons name="close-circle" size={28} color={colors.textTertiary} />
+            </Pressable>
+          </View>
+
+          {/* Chat Messages */}
+          <FlatList
+            ref={chatListRef}
+            data={chatMessages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={{ padding: spacing['2xl'], paddingBottom: spacing.lg }}
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={() => chatListRef.current?.scrollToEnd()}
+            ListEmptyComponent={() => (
+              <View style={{ alignItems: 'center', paddingTop: spacing['3xl'] }}>
+                <Text style={{ fontSize: 32 }}>🤖</Text>
+                <Text style={[typography.body, { color: colors.textSecondary, textAlign: 'center', marginTop: spacing.md }]}>
+                  Ask me anything about this meeting
+                </Text>
+              </View>
+            )}
+            renderItem={({ item }) => (
+              <View style={[{
+                maxWidth: '85%',
+                padding: spacing.lg,
+                borderRadius: borderRadius.lg,
+                marginBottom: spacing.md,
+              }, item.role === 'user'
+                ? { alignSelf: 'flex-end', backgroundColor: colors.primary, borderBottomRightRadius: borderRadius.xs }
+                : { alignSelf: 'flex-start', backgroundColor: colors.surfaceElevated, borderBottomLeftRadius: borderRadius.xs, ...shadows.sm }
+              ]}>
+                {item.role === 'user' ? (
+                  <Text style={[typography.body, { color: colors.textOnPrimary }]}>{item.content}</Text>
+                ) : (
+                  <Markdown style={{
+                    body: { ...typography.body, color: colors.textPrimary },
+                    strong: { fontWeight: '700' as const },
+                    paragraph: { marginTop: 0, marginBottom: 6 },
+                  }}>{item.content}</Markdown>
+                )}
+                {/* Suggestion chips */}
+                {item.suggestions && item.suggestions.length > 0 && (
+                  <View style={{ marginTop: spacing.sm, gap: spacing.xs }}>
+                    {item.suggestions.map((s, i) => (
+                      <Pressable
+                        key={i}
+                        onPress={async () => {
+                          Haptics.selectionAsync();
+                          const userMsg = { id: Date.now().toString(), role: 'user', content: s };
+                          setChatMessages(prev => [...prev, userMsg]);
+                          setChatLoading(true);
+                          try {
+                            const res = await api(`/meetings/${id}/chat`, { method: 'POST', body: JSON.stringify({ message: s, threadId: chatThreadId || undefined }) });
+                            if (!chatThreadId) setChatThreadId(res.data.threadId);
+                            setChatMessages(prev => [...prev, { id: res.data.message.id, role: 'assistant', content: res.data.answer.answerText, suggestions: res.data.suggestions }]);
+                          } catch (e: any) {
+                            setChatMessages(prev => [...prev, { id: Date.now().toString() + '-e', role: 'assistant', content: 'Sorry, something went wrong.' }]);
+                          } finally { setChatLoading(false); }
+                        }}
+                        style={({ pressed }) => [{
+                          flexDirection: 'row', alignItems: 'center',
+                          backgroundColor: colors.primary + '08', borderWidth: 1, borderColor: colors.primary + '15',
+                          borderRadius: borderRadius.md, paddingHorizontal: spacing.md, paddingVertical: spacing.xs,
+                        }, pressed && { opacity: 0.7 }]}
+                      >
+                        <Ionicons name="arrow-forward-circle-outline" size={12} color={colors.primary} />
+                        <Text style={[typography.small, { color: colors.primary, marginLeft: spacing.xs }]} numberOfLines={1}>{s}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+          />
+
+          {/* Loading */}
+          {chatLoading && (
+            <View style={{ paddingHorizontal: spacing['2xl'], paddingBottom: spacing.sm }}>
+              <Text style={[typography.small, { color: colors.textTertiary, fontStyle: 'italic' }]}>Patrick is thinking...</Text>
+            </View>
+          )}
+
+          {/* Chat Input */}
+          <View style={{ flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: spacing['2xl'], paddingTop: spacing.sm, paddingBottom: insets.bottom + spacing.sm, borderTopWidth: 1, borderTopColor: colors.borderLight, gap: spacing.sm }}>
+            <TextInput
+              style={{
+                flex: 1, minHeight: 44, maxHeight: 100, backgroundColor: colors.surfaceElevated,
+                borderRadius: borderRadius.xl, paddingHorizontal: spacing.lg, paddingVertical: spacing.md,
+                ...typography.body, color: colors.textPrimary, borderWidth: 1, borderColor: colors.borderLight,
+              }}
+              value={chatInput}
+              onChangeText={setChatInput}
+              placeholder="Ask about this meeting..."
+              placeholderTextColor={colors.textTertiary}
+              multiline
+              maxLength={2000}
+              returnKeyType="send"
+              onSubmitEditing={async () => {
+                const text = chatInput.trim();
+                if (!text || chatLoading) return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                const userMsg = { id: Date.now().toString(), role: 'user', content: text };
+                setChatMessages(prev => [...prev, userMsg]);
+                setChatInput('');
+                setChatLoading(true);
+                try {
+                  const res = await api(`/meetings/${id}/chat`, { method: 'POST', body: JSON.stringify({ message: text, threadId: chatThreadId || undefined }) });
+                  if (!chatThreadId) setChatThreadId(res.data.threadId);
+                  setChatMessages(prev => [...prev, { id: res.data.message.id, role: 'assistant', content: res.data.answer.answerText, suggestions: res.data.suggestions }]);
+                } catch (e: any) {
+                  setChatMessages(prev => [...prev, { id: Date.now().toString() + '-e', role: 'assistant', content: 'Sorry, something went wrong.' }]);
+                } finally { setChatLoading(false); }
+              }}
+            />
+            <Pressable
+              onPress={async () => {
+                const text = chatInput.trim();
+                if (!text || chatLoading) return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                const userMsg = { id: Date.now().toString(), role: 'user', content: text };
+                setChatMessages(prev => [...prev, userMsg]);
+                setChatInput('');
+                setChatLoading(true);
+                try {
+                  const res = await api(`/meetings/${id}/chat`, { method: 'POST', body: JSON.stringify({ message: text, threadId: chatThreadId || undefined }) });
+                  if (!chatThreadId) setChatThreadId(res.data.threadId);
+                  setChatMessages(prev => [...prev, { id: res.data.message.id, role: 'assistant', content: res.data.answer.answerText, suggestions: res.data.suggestions }]);
+                } catch (e: any) {
+                  setChatMessages(prev => [...prev, { id: Date.now().toString() + '-e', role: 'assistant', content: 'Sorry, something went wrong.' }]);
+                } finally { setChatLoading(false); }
+              }}
+              disabled={!chatInput.trim() || chatLoading}
+              style={({ pressed }) => [{
+                width: 44, height: 44, borderRadius: 22, backgroundColor: colors.primary,
+                alignItems: 'center', justifyContent: 'center',
+              }, (!chatInput.trim() || chatLoading) && { opacity: 0.4 }, pressed && { transform: [{ scale: 0.9 }] }]}
+            >
+              <Ionicons name="arrow-up" size={20} color={colors.textOnPrimary} />
+            </Pressable>
+          </View>
         </KeyboardAvoidingView>
       </Modal>
     </View>

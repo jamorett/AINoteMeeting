@@ -8,7 +8,10 @@ import { router } from 'expo-router';
 // Dynamically detect the dev server IP from Expo's host URI
 const devHost = Constants.expoConfig?.hostUri?.split(':')[0] || '192.168.100.19';
 
-const API_BASE = __DEV__
+// NOTE: Set to true to test against Railway even in dev mode (no local server needed)
+const USE_RAILWAY_IN_DEV = true;
+
+const API_BASE = __DEV__ && !USE_RAILWAY_IN_DEV
   ? `http://${devHost}:3000`
   : 'https://meeting-intelligenceapi-production-ac00.up.railway.app';
 

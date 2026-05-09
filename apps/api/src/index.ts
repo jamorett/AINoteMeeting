@@ -1,6 +1,10 @@
 // ======================================
 // Meeting Intelligence API — Entry Point
 // ======================================
+import dns from 'node:dns';
+dns.setDefaultResultOrder('ipv4first');   // Railway doesn't support IPv6 outbound
+
+
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';

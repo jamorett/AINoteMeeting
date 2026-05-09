@@ -5,6 +5,6 @@
     "buildCommand": "pnpm install && cd apps/api && pnpm run build"
   },
   "deploy": {
-    "startCommand": "cd apps/api && pnpm run start"
+    "startCommand": "cd apps/api && node --dns-result-order=ipv4first dist/index.js"
   }
 }

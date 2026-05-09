@@ -28,8 +28,17 @@ export async function testConnection() {
     client.release();
     logger.info('✅ Database connected');
     return true;
-  } catch (err) {
-    logger.error({ err }, '❌ Database connection failed');
+  } catch (err: any) {
+    logger.error(
+      {
+        message: err?.message,
+        code: err?.code,
+        host: config.DATABASE_URL?.replace(/\/\/.*:.*@/, '//***:***@'),  // redact creds
+        errno: err?.errno,
+        syscall: err?.syscall,
+      },
+      '❌ Database connection failed',
+    );
     return false;
   }
 }

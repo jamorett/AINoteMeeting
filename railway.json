@@ -5,6 +5,6 @@
     "buildCommand": "pnpm run build:api"
   },
   "deploy": {
-    "startCommand": "cd apps/api && node --dns-result-order=ipv4first dist/index.js"
+    "startCommand": "cd apps/api && PORT=3000 node --dns-result-order=ipv4first dist/index.js"
   }
 }

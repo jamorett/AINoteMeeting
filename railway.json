@@ -2,9 +2,9 @@
   "$schema": "https://railway.app/railway.schema.json",
   "build": {
     "builder": "NIXPACKS",
-    "buildCommand": "NODE_ENV=development pnpm install && cd apps/api && pnpm run build"
+    "buildCommand": "pnpm install --include=dev && pnpm run build:api"
   },
   "deploy": {
-    "startCommand": "cd apps/api && node --dns-result-order=ipv4first dist/index.js"
+    "startCommand": "node --dns-result-order=ipv4first apps/api/dist/index.js"
   }
 }

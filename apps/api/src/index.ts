@@ -36,8 +36,7 @@ const app = express();
 app.use(helmet());
 app.use(
   cors({
-    origin: config.NODE_ENV === 'production' ? false : '*',
-    credentials: true,
+    origin: '*',
   }),
 );
 app.use(express.json({ limit: '10mb' }));

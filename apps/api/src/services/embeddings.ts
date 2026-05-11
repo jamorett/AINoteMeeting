@@ -13,6 +13,10 @@ let isReady = false;
  * Safe to call multiple times — only the first call does work.
  */
 export async function initEmbeddings(): Promise<void> {
+  if (process.env.DISABLE_EMBEDDINGS === 'true') {
+    logger.info('⏭️  Embeddings disabled by env (DISABLE_EMBEDDINGS=true) — vector search will use keyword fallback');
+    return;
+  }
   if (isReady) return;
   if (initPromise) return initPromise;
 

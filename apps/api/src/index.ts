@@ -117,7 +117,7 @@ async function start() {
     logger.info('✅ Database connected (skipping migrations in production)');
   }
 
-  app.listen(config.PORT, '0.0.0.0', () => {
+  app.listen(config.PORT, () => {
     logger.info(`🚀 Meeting Intelligence API running on port ${config.PORT}`);
     logger.info(`📊 Environment: ${config.NODE_ENV}`);
     logger.info(`🗄️  Database: ${dbOk ? 'Connected' : 'Not connected'}`);
